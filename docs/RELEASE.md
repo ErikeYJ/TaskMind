@@ -83,3 +83,11 @@ signtool verify /pa /v release/TaskMind-<version>-x64.exe
 - 下载成功后由用户点击「重启并安装更新」，调用非静默安装；任何失败都会提示并保留「打开发布页」手动下载入口。
 - 只从公开 GitHub Release 读取 `latest.yml` 和安装包；更新检查失败或断网不会影响应用启动和正常使用。
 - 当前版本未签名时，在更新区域明确提示 SmartScreen 风险，不静默更新。
+
+## 体积与内存优化约定
+
+- `dependencies` 只保留主进程运行时需要外部加载的模块（`archiver`、`better-sqlite3`、`electron-updater`、`unzipper`）；React、Radix、图标、`date-fns`、`zod` 等由 electron-vite 打包进 `out/`，放在 `devDependencies`，避免被 electron-builder 重复复制。
+- `electron-builder.yml` 限制 `electronLanguages` 为 `zh-CN`/`en-US`，裁剪 `better-sqlite3` 的非 Windows x64 预编译文件、源码和构建产物，并使用 `compression: maximum`。
+- 浮球在隐藏时销毁窗口（不再保留 renderer 进程），重新显示时按保存位置/大小创建；隐藏状态下重置位置直接写入设置。
+- renderer 导入大于 3 MB 的截图时会先缩放/压缩为 JPEG，关闭添加任务窗口后清空暂存图片状态，降低内存峰值。
+- 发布前用 `pnpm test`、开发版/打包版 E2E 和实际安装包大小对比回归。

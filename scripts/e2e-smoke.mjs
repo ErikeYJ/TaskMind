@@ -1266,6 +1266,25 @@ async function main() {
     log('multi-task test image missing, skipping multi-task AI test')
   }
 
+  log('testing ball hide/show lifecycle')
+  await mainPage.evaluate(() => window.taskmind.settings.update({ ball: { visible: false } }))
+  await mainPage.waitForTimeout(700)
+  assert.equal(
+    electronApp.windows().filter((w) => !w.isClosed() && w.url().includes('#/ball')).length,
+    0,
+    'ball window was not destroyed when hidden'
+  )
+  await mainPage.evaluate(() => window.taskmind.settings.update({ ball: { visible: true } }))
+  await mainPage.waitForTimeout(1500)
+  const recreatedBall = electronApp
+    .windows()
+    .find((w) => !w.isClosed() && w.url().includes('#/ball'))
+  assert.ok(recreatedBall, 'ball window was not recreated when enabled')
+  recreatedBall.setDefaultTimeout(10_000)
+  await recreatedBall.locator('button').first().hover()
+  await recreatedBall.getByText('最紧急', { exact: false }).waitFor({ timeout: 10_000 })
+  await recreatedBall.locator('button').first().click().catch(() => {})
+
   assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('\n')}`)
   log('E2E smoke test passed')
 }

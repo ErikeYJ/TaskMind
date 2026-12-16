@@ -54,8 +54,35 @@ export function imagesFromDataTransfer(dataTransfer: DataTransfer | null): File[
     .filter((file): file is File => Boolean(file && isImageFile(file)))
 }
 
+const LARGE_IMAGE_BYTES = 3 * 1024 * 1024
+const MAX_IMAGE_DIMENSION = 1920
+
+async function fileToOptimizedDataUrl(file: File): Promise<string> {
+  if (file.size <= LARGE_IMAGE_BYTES) return fileToDataUrl(file)
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(bitmap.width, bitmap.height))
+    const width = Math.max(1, Math.round(bitmap.width * scale))
+    const height = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) {
+      bitmap.close()
+      return fileToDataUrl(file)
+    }
+    context.drawImage(bitmap, 0, 0, width, height)
+    bitmap.close()
+    const compressed = canvas.toDataURL('image/jpeg', scale < 1 ? 0.86 : 0.9)
+    return compressed.startsWith('data:image/jpeg') ? compressed : fileToDataUrl(file)
+  } catch {
+    return fileToDataUrl(file)
+  }
+}
+
 export async function filesToDataUrls(files: File[]): Promise<string[]> {
-  return Promise.all(files.map((file) => fileToDataUrl(file)))
+  return Promise.all(files.map((file) => fileToOptimizedDataUrl(file)))
 }
 
 export function clamp(value: number, min: number, max: number): number {

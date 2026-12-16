@@ -19,6 +19,12 @@ files:
   - out/**/*
   - resources/**/*
   - package.json
+  - '!node_modules/better-sqlite3/deps/**/*'
+  - '!node_modules/better-sqlite3/src/**/*'
+  - '!node_modules/better-sqlite3/build/**/*'
+  - '!node_modules/better-sqlite3/prebuilds/linux*.node'
+  - '!node_modules/better-sqlite3/prebuilds/darwin*.node'
+  - '!node_modules/better-sqlite3/prebuilds/win32-arm64.node'
 
 extraResources:
   - from: resources
@@ -33,7 +39,10 @@ asarUnpack:
   - node_modules/file-uri-to-path/**
 
 npmRebuild: true
-compression: normal
+compression: maximum
+electronLanguages:
+  - zh-CN
+  - en-US
 
 win:
   target:

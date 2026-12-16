@@ -377,7 +377,8 @@ export class BallWindowManager {
     if (!visible) {
       this.stopDrag()
       if (this.expanded) this.setExpanded(false)
-      if (this.win && !this.win.isDestroyed()) this.win.hide()
+      this.expanded = false
+      this.destroy()
       return
     }
 
@@ -489,15 +490,21 @@ export class BallWindowManager {
   }
 
   resetPosition(): void {
-    if (!this.win || this.win.isDestroyed()) return
-    if (this.expanded) this.setExpanded(false)
     this.stopDrag()
+    if (this.expanded) this.setExpanded(false)
+    this.expanded = false
     const size = this.normalSize()
-    const position = this.clampPosition(this.defaultPosition(size).x, this.defaultPosition(size).y, size)
-    this.applyBounds(position, size, 'none')
-    if (this.settings.getPublic().ball.visible) {
-      this.win.showInactive()
+    const fallback = this.defaultPosition(size)
+    const position = this.clampPosition(fallback.x, fallback.y, size)
+    if (this.win && !this.win.isDestroyed()) {
+      this.applyBounds(position, size, 'none')
+      if (this.settings.getPublic().ball.visible) {
+        this.win.showInactive()
+      }
+      return
     }
+    this.collapsedPosition = position
+    this.settings.updateBallState(position.x, position.y, 'none')
   }
 
   contextMenu(): void {
@@ -548,6 +555,7 @@ export class BallWindowManager {
 
   destroy(): void {
     this.stopDrag()
+    this.expanded = false
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy()
     }

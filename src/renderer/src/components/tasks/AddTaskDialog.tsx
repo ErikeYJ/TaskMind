@@ -330,6 +330,14 @@ export function AddTaskDialog(): React.JSX.Element | null {
         window.clearTimeout(suggestionTimer.current)
         suggestionTimer.current = null
       }
+      imagesRef.current = []
+      setImages([])
+      setDrafts([])
+      setForm(EMPTY_TASK_FORM)
+      setPendingAi(null)
+      setAiSkippedFields([])
+      setAiState('idle')
+      setAiError(null)
       return
     }
     if (didInitRef.current) return

@@ -145,7 +145,9 @@ async function bootstrap(): Promise<void> {
     isQuitting: () => isQuitting,
     onQuit: quitApp
   })
-  ballWindow.create()
+  if (publicSettings.ball.visible) {
+    ballWindow.create()
+  }
 
   tray = new TrayService(settings, mainWindow, ballWindow, quitApp)
   tray.create()
