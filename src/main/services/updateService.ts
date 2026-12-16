@@ -142,7 +142,13 @@ export class UpdateService {
   }
 
   private async loadAutoUpdater(): Promise<typeof import('electron-updater')['autoUpdater']> {
-    const { autoUpdater } = await import('electron-updater')
+    type AutoUpdater = typeof import('electron-updater')['autoUpdater']
+    const imported = (await import('electron-updater')) as {
+      autoUpdater?: AutoUpdater
+      default?: { autoUpdater?: AutoUpdater }
+    }
+    const autoUpdater = imported.autoUpdater ?? imported.default?.autoUpdater
+    if (!autoUpdater) throw new Error('更新组件加载失败')
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false
     autoUpdater.allowPrerelease = false
