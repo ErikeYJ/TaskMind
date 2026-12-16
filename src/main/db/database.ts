@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 export type AppDatabase = Database.Database
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 const SCHEMA_V1 = `
 PRAGMA journal_mode = WAL;
@@ -157,6 +157,24 @@ function migrate(db: AppDatabase): void {
           AND NOT EXISTS (
             SELECT 1 FROM task_activities a WHERE a.task_id = t.id AND a.type = 'completed'
           );
+    `)
+    db.pragma('user_version = 4')
+  }
+
+  if (version < 5) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS task_checklist_items (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_task_checklist_task
+        ON task_checklist_items(task_id, sort_order);
     `)
     db.pragma(`user_version = ${SCHEMA_VERSION}`)
   }

@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
+  ArrowDown,
+  ArrowUp,
   Bell,
   Check,
+  CheckCircle2,
   History,
   Image as ImageIcon,
+  ListChecks,
   Pause,
   Pencil,
   Play,
@@ -21,6 +25,7 @@ import { formatShortDateTime, formatTimestamp } from '@shared/date'
 import { REPEAT_LABELS } from '@shared/repeat'
 import { SNOOZE_LABELS, SNOOZE_OPTIONS } from '@shared/snooze'
 import type {
+  ChecklistItem,
   ScreenshotMeta,
   SnoozeOption,
   Task,
@@ -30,7 +35,12 @@ import type {
 } from '@shared/types'
 import { useTaskStore } from '../../stores/taskStore'
 import { toastError, toastSuccess } from '../../stores/toastStore'
-import { filesToDataUrls, getErrorMessage, imagesFromDataTransfer } from '../../lib/utils'
+import {
+  cn,
+  filesToDataUrls,
+  getErrorMessage,
+  imagesFromDataTransfer
+} from '../../lib/utils'
 import {
   addScreenshot,
   deleteScreenshot,
@@ -118,6 +128,10 @@ export function TaskDetailDrawer(): React.JSX.Element {
   const [nextTask, setNextTask] = useState<Task | null>(null)
   const [nextTaskLoading, setNextTaskLoading] = useState(false)
   const [snoozeBusy, setSnoozeBusy] = useState<SnoozeOption | 'clear' | null>(null)
+  const [newChecklistTitle, setNewChecklistTitle] = useState('')
+  const [checklistBusy, setChecklistBusy] = useState<string | null>(null)
+  const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null)
+  const [editingChecklistTitle, setEditingChecklistTitle] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -128,6 +142,10 @@ export function TaskDetailDrawer(): React.JSX.Element {
     setEditing(false)
     setActivities([])
     setNextTask(null)
+    setNewChecklistTitle('')
+    setChecklistBusy(null)
+    setEditingChecklistId(null)
+    setEditingChecklistTitle('')
   }, [task?.id])
 
   useEffect(() => {
@@ -246,6 +264,92 @@ export function TaskDetailDrawer(): React.JSX.Element {
     }
   }
 
+  const refreshTask = async (): Promise<void> => {
+    await useTaskStore.getState().refreshAfterChange()
+  }
+
+  const addChecklistItem = async (): Promise<void> => {
+    const title = newChecklistTitle.trim()
+    if (!title) return
+    setChecklistBusy('add')
+    try {
+      await window.taskmind.tasks.addChecklistItem(task.id, title)
+      setNewChecklistTitle('')
+      await refreshTask()
+    } catch (err) {
+      toastError(getErrorMessage(err, '添加子项失败'))
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
+  const toggleChecklistItem = async (item: ChecklistItem): Promise<void> => {
+    setChecklistBusy(item.id)
+    try {
+      await window.taskmind.tasks.updateChecklistItem(item.id, { done: !item.done })
+      await refreshTask()
+    } catch (err) {
+      toastError(getErrorMessage(err, '更新子项失败'))
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
+  const startEditChecklistItem = (item: ChecklistItem): void => {
+    setEditingChecklistId(item.id)
+    setEditingChecklistTitle(item.title)
+  }
+
+  const saveChecklistItem = async (item: ChecklistItem): Promise<void> => {
+    const title = editingChecklistTitle.trim()
+    if (!title) {
+      toastError('子项内容不能为空')
+      return
+    }
+    setChecklistBusy(item.id)
+    try {
+      await window.taskmind.tasks.updateChecklistItem(item.id, { title })
+      setEditingChecklistId(null)
+      setEditingChecklistTitle('')
+      await refreshTask()
+    } catch (err) {
+      toastError(getErrorMessage(err, '保存子项失败'))
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
+  const deleteChecklistItem = async (item: ChecklistItem): Promise<void> => {
+    setChecklistBusy(item.id)
+    try {
+      await window.taskmind.tasks.deleteChecklistItem(item.id)
+      if (editingChecklistId === item.id) {
+        setEditingChecklistId(null)
+        setEditingChecklistTitle('')
+      }
+      await refreshTask()
+    } catch (err) {
+      toastError(getErrorMessage(err, '删除子项失败'))
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
+  const moveChecklistItem = async (
+    item: ChecklistItem,
+    direction: 'up' | 'down'
+  ): Promise<void> => {
+    setChecklistBusy(item.id)
+    try {
+      await window.taskmind.tasks.moveChecklistItem(item.id, direction)
+      await refreshTask()
+    } catch (err) {
+      toastError(getErrorMessage(err, '调整顺序失败'))
+    } finally {
+      setChecklistBusy(null)
+    }
+  }
+
   const handleFiles = async (files: File[]): Promise<void> => {
     if (files.length === 0) return
     const remaining = 12 - task.screenshots.length
@@ -284,6 +388,9 @@ export function TaskDetailDrawer(): React.JSX.Element {
 
   const actions = actionsForStatus(task.status)
   const canEdit = !editing
+  const checklistDone = task.checklist.filter((item) => item.done).length
+  const checklistAllDone =
+    task.checklist.length > 0 && checklistDone === task.checklist.length
 
   return (
     <>
@@ -509,6 +616,196 @@ export function TaskDetailDrawer(): React.JSX.Element {
                       </div>
                     </section>
                   ) : null}
+
+                  <section>
+                    <div className="mb-2 flex items-center justify-between">
+                      <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                        <ListChecks className="h-3.5 w-3.5" />
+                        检查清单
+                        {task.checklist.length > 0
+                          ? ` (${checklistDone}/${task.checklist.length})`
+                          : ''}
+                      </h3>
+                    </div>
+                    <div className="rounded-xl border border-[var(--border)] p-3">
+                      {task.checklist.length === 0 ? (
+                        <p className="px-1 pb-1 text-xs text-[var(--muted)]">
+                          还没有子项，可以把联系客户、备料、上门安装等步骤拆开逐项勾选。
+                        </p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {task.checklist.map((item, index) => (
+                            <li
+                              key={item.id}
+                              className="group flex items-center gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)]"
+                            >
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={item.done}
+                                aria-label={`切换子项 ${item.title}`}
+                                disabled={Boolean(checklistBusy)}
+                                className={cn(
+                                  'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-50',
+                                  item.done
+                                    ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-fg)]'
+                                    : 'border-[var(--border-strong)] bg-[var(--surface)] text-transparent'
+                                )}
+                                onClick={() => void toggleChecklistItem(item)}
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              {editingChecklistId === item.id ? (
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <input
+                                    className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--fg)] outline-none focus:border-[var(--primary)]"
+                                    value={editingChecklistTitle}
+                                    onChange={(event) =>
+                                      setEditingChecklistTitle(event.target.value)
+                                    }
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter') {
+                                        event.preventDefault()
+                                        void saveChecklistItem(item)
+                                      } else if (event.key === 'Escape') {
+                                        setEditingChecklistId(null)
+                                        setEditingChecklistTitle('')
+                                      }
+                                    }}
+                                    maxLength={200}
+                                    disabled={Boolean(checklistBusy)}
+                                    aria-label="编辑子项"
+                                    autoFocus
+                                  />
+                                  <Button
+                                    size="xs"
+                                    variant="primary"
+                                    disabled={Boolean(checklistBusy)}
+                                    onClick={() => void saveChecklistItem(item)}
+                                  >
+                                    保存
+                                  </Button>
+                                  <Button
+                                    size="xs"
+                                    variant="ghost"
+                                    disabled={Boolean(checklistBusy)}
+                                    onClick={() => {
+                                      setEditingChecklistId(null)
+                                      setEditingChecklistTitle('')
+                                    }}
+                                  >
+                                    取消
+                                  </Button>
+                                </div>
+                              ) : (
+                                <>
+                                  <span
+                                    className={cn(
+                                      'min-w-0 flex-1 text-[13px] leading-5',
+                                      item.done
+                                        ? 'text-[var(--muted)] line-through'
+                                        : 'text-[var(--fg)]'
+                                    )}
+                                  >
+                                    {item.title}
+                                  </span>
+                                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                                    <button
+                                      type="button"
+                                      title="上移"
+                                      aria-label={`上移子项 ${item.title}`}
+                                      disabled={index === 0 || Boolean(checklistBusy)}
+                                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] disabled:opacity-30"
+                                      onClick={() => void moveChecklistItem(item, 'up')}
+                                    >
+                                      <ArrowUp className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="下移"
+                                      aria-label={`下移子项 ${item.title}`}
+                                      disabled={
+                                        index === task.checklist.length - 1 ||
+                                        Boolean(checklistBusy)
+                                      }
+                                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] disabled:opacity-30"
+                                      onClick={() => void moveChecklistItem(item, 'down')}
+                                    >
+                                      <ArrowDown className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="编辑子项"
+                                      aria-label={`编辑子项 ${item.title}`}
+                                      disabled={Boolean(checklistBusy)}
+                                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--fg)] disabled:opacity-30"
+                                      onClick={() => startEditChecklistItem(item)}
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="删除子项"
+                                      aria-label={`删除子项 ${item.title}`}
+                                      disabled={Boolean(checklistBusy)}
+                                      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-30"
+                                      onClick={() => void deleteChecklistItem(item)}
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--border)] pt-2">
+                        <input
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs text-[var(--fg)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:ring-2 focus:ring-teal-500/15 disabled:opacity-50"
+                          value={newChecklistTitle}
+                          onChange={(event) => setNewChecklistTitle(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              void addChecklistItem()
+                            }
+                          }}
+                          placeholder="添加子项，例如：联系客户 / 备料 / 上门安装"
+                          maxLength={200}
+                          disabled={Boolean(checklistBusy)}
+                          aria-label="添加子项"
+                        />
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          loading={checklistBusy === 'add'}
+                          disabled={Boolean(checklistBusy) || !newChecklistTitle.trim()}
+                          onClick={() => void addChecklistItem()}
+                        >
+                          <Plus className="h-3 w-3" />
+                          添加
+                        </Button>
+                      </div>
+                    </div>
+                    {checklistAllDone && task.status !== 'done' ? (
+                      <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
+                        <span className="flex items-center gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          清单已全部勾选，是否将任务标记为已完成？
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          loading={busyAction === 'complete'}
+                          disabled={Boolean(busyAction)}
+                          onClick={() => void handleAction('complete')}
+                        >
+                          标记完成
+                        </Button>
+                      </div>
+                    ) : null}
+                  </section>
 
                   <section>
                     <div className="mb-2 flex items-center justify-between">

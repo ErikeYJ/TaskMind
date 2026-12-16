@@ -77,7 +77,7 @@ describe('database migrations', () => {
     legacy.close()
 
     db = openDatabase(file)
-    expect(db.pragma('user_version', { simple: true })).toBe(4)
+    expect(db.pragma('user_version', { simple: true })).toBe(5)
     const columns = db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
     expect(columns.some((column) => column.name === 'project_id')).toBe(true)
     expect(columns.some((column) => column.name === 'repeat_rule')).toBe(true)
@@ -90,6 +90,10 @@ describe('database migrations', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_activities'")
       .get()
     expect(activityTable).toBeTruthy()
+    const checklistTable = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_checklist_items'")
+      .get()
+    expect(checklistTable).toBeTruthy()
     const legacyActivities = db
       .prepare('SELECT * FROM task_activities WHERE task_id = ?')
       .all('legacy-task') as Array<{ type: string }>

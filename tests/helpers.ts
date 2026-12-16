@@ -27,6 +27,7 @@ export function makeTask(partial: Partial<Task> = {}): Task {
     createdAt: now,
     updatedAt: now,
     screenshots: [],
+    checklist: [],
     ...partial
   }
 }

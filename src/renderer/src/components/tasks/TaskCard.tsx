@@ -2,6 +2,7 @@ import { useState } from 'react'
 import {
   Check,
   Image as ImageIcon,
+  ListChecks,
   Pause,
   Play,
   RotateCcw,
@@ -76,6 +77,7 @@ export function TaskCard({
     ? projects.find((item) => item.id === task.projectId)
     : undefined
   const actions = actionsForStatus(task.status)
+  const checklistDone = task.checklist.filter((item) => item.done).length
 
   const run = async (action: TaskAction): Promise<void> => {
     setBusyAction(action)
@@ -164,6 +166,15 @@ export function TaskCard({
               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
                 <ImageIcon className="h-3 w-3" />
                 {task.screenshots.length}
+              </span>
+            ) : null}
+            {task.checklist.length > 0 ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)]"
+                title="清单进度"
+              >
+                <ListChecks className="h-3 w-3" />
+                {checklistDone}/{task.checklist.length}
               </span>
             ) : null}
             {task.status === 'done' && task.completedAt ? (

@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   FileText,
   Loader2,
   RefreshCw,
@@ -149,6 +150,7 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
   const [summaryOverrides, setSummaryOverrides] = useState<Record<string, string>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [exporting, setExporting] = useState(false)
 
   const weekRangeStart = useMemo(
     () => startOfWeek(addWeeks(new Date(), weekOffset), { weekStartsOn: 1 }),
@@ -248,6 +250,29 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
       toastSuccess('已复制到剪贴板')
     } catch (err) {
       toastError(getErrorMessage(err, '复制失败'))
+    }
+  }
+
+  const exportMarkdown = async (): Promise<void> => {
+    const content = format === 'markdown' ? draft : report.markdown
+    if (!content.trim()) return
+    setExporting(true)
+    try {
+      const stem = `${formatDate(rangeStart, 'yyyyMMdd')}-${formatDate(displayEnd, 'yyyyMMdd')}`
+      const result = await window.taskmind.app.saveTextFile({
+        defaultName: `工作小结-${stem}.md`,
+        content,
+        filters: [{ name: 'Markdown 文件', extensions: ['md'] }]
+      })
+      if (result.ok) {
+        toastSuccess('已导出 Markdown 文件')
+      } else if (result.message !== '已取消导出') {
+        toastError(result.message)
+      }
+    } catch (err) {
+      toastError(getErrorMessage(err, '导出 Markdown 失败'))
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -551,6 +576,16 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
                     >
                       <Copy className="h-3.5 w-3.5" />
                       {copiedKey === 'full-report' ? '已复制' : '复制整份周报'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={exporting}
+                      onClick={() => void exportMarkdown()}
+                      disabled={!draft.trim()}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      导出 Markdown 文件
                     </Button>
                     <Button
                       size="sm"

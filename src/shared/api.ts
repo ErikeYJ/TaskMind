@@ -16,6 +16,8 @@ import type {
   ProjectSuggestion,
   ScreenshotInput,
   ScreenshotMeta,
+  SaveTextFileInput,
+  SaveTextFileResult,
   SnoozeOption,
   Task,
   TaskAction,
@@ -26,6 +28,9 @@ import type {
   SuggestProjectInput,
   UndoResult,
   UpdateCheckResult,
+  UpdateChecklistItemInput,
+  UpdateDownloadResult,
+  UpdateInstallResult,
   UpdateOpenResult,
   UpdateProjectInput,
   UpdateTaskInput
@@ -33,6 +38,7 @@ import type {
 
 export const IPC = {
   tasksList: 'tasks:list',
+  tasksListAll: 'tasks:listAll',
   tasksCounts: 'tasks:counts',
   tasksSearch: 'tasks:search',
   tasksSuggestProject: 'tasks:suggestProject',
@@ -43,6 +49,10 @@ export const IPC = {
   tasksActivities: 'tasks:activities',
   tasksActivityBetween: 'tasks:activityBetween',
   tasksSnooze: 'tasks:snooze',
+  tasksChecklistAdd: 'tasks:checklistAdd',
+  tasksChecklistUpdate: 'tasks:checklistUpdate',
+  tasksChecklistDelete: 'tasks:checklistDelete',
+  tasksChecklistMove: 'tasks:checklistMove',
   projectsList: 'projects:list',
   projectsCreate: 'projects:create',
   projectsUpdate: 'projects:update',
@@ -51,6 +61,7 @@ export const IPC = {
   projectsArchive: 'projects:archive',
   tasksGet: 'tasks:get',
   tasksCreate: 'tasks:create',
+  tasksCreateMany: 'tasks:createMany',
   tasksUpdate: 'tasks:update',
   tasksTransition: 'tasks:transition',
   tasksDelete: 'tasks:delete',
@@ -78,8 +89,11 @@ export const IPC = {
   undoRestore: 'undo:restore',
   updatesCheck: 'updates:check',
   updatesOpenRelease: 'updates:openRelease',
+  updatesDownload: 'updates:download',
+  updatesInstall: 'updates:install',
   appGetInfo: 'app:getInfo',
   appCopyText: 'app:copyText',
+  appSaveTextFile: 'app:saveTextFile',
   appOpenDataDir: 'app:openDataDir',
   appQuit: 'app:quit',
   events: {
@@ -109,11 +123,13 @@ export interface TaskmindApi {
   }
   tasks: {
     list(view: TaskView, projectId?: string | null): Promise<Task[]>
+    listAll(): Promise<Task[]>
     counts(projectId?: string | null): Promise<TaskCounts>
     search(query: string): Promise<Task[]>
     suggestProject(input: SuggestProjectInput): Promise<ProjectSuggestion | null>
     get(id: string): Promise<Task | null>
     create(input: CreateTaskInput): Promise<Task>
+    createMany(inputs: CreateTaskInput[]): Promise<Task[]>
     update(id: string, patch: UpdateTaskInput): Promise<Task>
     transition(id: string, action: TaskAction): Promise<Task>
     delete(id: string): Promise<DeleteUndoResult>
@@ -124,6 +140,10 @@ export interface TaskmindApi {
     activities(taskId: string): Promise<TaskActivity[]>
     activityBetween(startIso: string, endIso: string): Promise<TaskActivityEntry[]>
     snooze(id: string, option: SnoozeOption | null): Promise<Task>
+    addChecklistItem(taskId: string, title: string): Promise<Task>
+    updateChecklistItem(id: string, patch: UpdateChecklistItemInput): Promise<Task>
+    deleteChecklistItem(id: string): Promise<Task>
+    moveChecklistItem(id: string, direction: 'up' | 'down'): Promise<Task>
     addScreenshot(taskId: string, input: ScreenshotInput): Promise<ScreenshotMeta>
     deleteScreenshot(id: string): Promise<void>
   }
@@ -141,6 +161,8 @@ export interface TaskmindApi {
   updates: {
     check(): Promise<UpdateCheckResult>
     openRelease(): Promise<UpdateOpenResult>
+    download(): Promise<UpdateDownloadResult>
+    install(): Promise<UpdateInstallResult>
   }
   ai: {
     extract(imageDataUrls: string[]): Promise<AiExtractionResult>
@@ -175,6 +197,7 @@ export interface TaskmindApi {
     getInfo(): Promise<AppInfo>
     openDataDir(): Promise<void>
     copyText(text: string): Promise<void>
+    saveTextFile(input: SaveTextFileInput): Promise<SaveTextFileResult>
     quit(): Promise<void>
   }
   events: {

@@ -11,6 +11,7 @@ import {
   TaskActivityRepository,
   type TaskActivityRow
 } from '../db/taskActivityRepository'
+import { ChecklistRepository, type ChecklistRow } from '../db/checklistRepository'
 import { getTodayString, isValidDateString, isValidTimeString } from '../../shared/date'
 import { nextOccurrenceDate } from '../../shared/repeat'
 import { snoozeUntil } from '../../shared/snooze'
@@ -31,6 +32,7 @@ import type {
   SuggestProjectInput,
   TaskCounts,
   TaskView,
+  UpdateChecklistItemInput,
   UpdateTaskInput
 } from '../../shared/types'
 import { MAX_SCREENSHOTS_PER_TASK } from '../../shared/constants'
@@ -45,6 +47,7 @@ export interface DeletedTaskSnapshot {
   task: TaskRow
   screenshots: ScreenshotRow[]
   activities: TaskActivityRow[]
+  checklist: ChecklistRow[]
 }
 
 function nowIso(): string {
@@ -92,9 +95,17 @@ function cleanTitle(title: string): string {
   return value
 }
 
+function cleanChecklistTitle(title: string): string {
+  const value = title.trim()
+  if (!value) throw new Error('子项内容不能为空')
+  if (value.length > 200) throw new Error('子项内容最多 200 个字')
+  return value
+}
+
 export class TaskService {
   private readonly repository: TaskRepository
   private readonly activityRepository: TaskActivityRepository
+  private readonly checklistRepository: ChecklistRepository
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -103,6 +114,7 @@ export class TaskService {
   ) {
     this.repository = new TaskRepository(db)
     this.activityRepository = new TaskActivityRepository(db)
+    this.checklistRepository = new ChecklistRepository(db)
   }
 
   private recordActivity(
@@ -147,6 +159,10 @@ export class TaskService {
 
   list(view: TaskView, projectId: string | null = null): Task[] {
     return this.repository.list(view, getTodayString(), projectId)
+  }
+
+  listAll(): Task[] {
+    return this.repository.listAll()
   }
 
   counts(projectId: string | null = null): TaskCounts {
@@ -262,71 +278,136 @@ export class TaskService {
     return this.repository.get(id)
   }
 
-  async create(input: CreateTaskInput): Promise<Task> {
+  private async prepareCreate(
+    input: CreateTaskInput,
+    now: string
+  ): Promise<{ row: TaskRow; savedImages: SavedImage[] }> {
     const title = cleanTitle(input.title)
     const due = normalizeDue(input.dueDate, input.dueTime)
     const screenshots = input.screenshots ?? []
     if (screenshots.length > MAX_SCREENSHOTS_PER_TASK) {
       throw new Error(`每个任务最多 ${MAX_SCREENSHOTS_PER_TASK} 张截图`)
     }
+    const projectId = this.normalizeProjectId(input.projectId)
+    const repeatRule = normalizeRepeatRule(input.repeatRule)
 
     const savedImages: SavedImage[] = []
     try {
       for (const screenshot of screenshots) {
         savedImages.push(await this.media.saveImage(screenshot.dataUrl))
       }
+    } catch (error) {
+      await this.cleanupImages(savedImages)
+      throw error
+    }
 
-      const id = randomUUID()
-      const now = nowIso()
-      const taskRow: TaskRow = {
-        id,
-        title,
-        content: (input.content ?? '').trim(),
-        client: input.client?.trim() || null,
-        notes: (input.notes ?? '').trim(),
-        project_id: this.normalizeProjectId(input.projectId),
-        due_date: due.dueDate,
-        due_time: due.dueTime,
-        repeat_rule: normalizeRepeatRule(input.repeatRule),
-        repeat_next_task_id: null,
-        snooze_until: null,
-        status: 'todo',
-        status_before_suspend: null,
-        status_before_done: null,
-        started_at: null,
-        suspended_at: null,
-        completed_at: null,
-        created_at: now,
-        updated_at: now
+    const row: TaskRow = {
+      id: randomUUID(),
+      title,
+      content: (input.content ?? '').trim(),
+      client: input.client?.trim() || null,
+      notes: (input.notes ?? '').trim(),
+      project_id: projectId,
+      due_date: due.dueDate,
+      due_time: due.dueTime,
+      repeat_rule: repeatRule,
+      repeat_next_task_id: null,
+      snooze_until: null,
+      status: 'todo',
+      status_before_suspend: null,
+      status_before_done: null,
+      started_at: null,
+      suspended_at: null,
+      completed_at: null,
+      created_at: now,
+      updated_at: now
+    }
+    return { row, savedImages }
+  }
+
+  private async cleanupImages(images: SavedImage[]): Promise<void> {
+    await Promise.all(
+      images.map((image) => this.media.deleteFiles(image.fileName, image.thumbName))
+    )
+  }
+
+  private insertPrepared(
+    prepared: { row: TaskRow; savedImages: SavedImage[] },
+    now: string
+  ): void {
+    this.repository.insert(prepared.row)
+    for (const image of prepared.savedImages) {
+      const row: ScreenshotRow = {
+        id: image.id,
+        task_id: prepared.row.id,
+        file_name: image.fileName,
+        thumb_name: image.thumbName,
+        mime_type: image.mimeType,
+        width: image.width,
+        height: image.height,
+        created_at: now
       }
+      this.repository.insertScreenshot(row)
+    }
+    this.recordActivity(prepared.row.id, 'created', null, 'todo', now)
+  }
 
-      const insert = this.db.transaction(() => {
-        this.repository.insert(taskRow)
-        for (const image of savedImages) {
-          const row: ScreenshotRow = {
-            id: image.id,
-            task_id: id,
-            file_name: image.fileName,
-            thumb_name: image.thumbName,
-            mime_type: image.mimeType,
-            width: image.width,
-            height: image.height,
-            created_at: now
-          }
-          this.repository.insertScreenshot(row)
-        }
-        this.recordActivity(id, 'created', null, 'todo', now)
-      })
+  async create(input: CreateTaskInput): Promise<Task> {
+    const now = nowIso()
+    const prepared = await this.prepareCreate(input, now)
+    try {
+      const insert = this.db.transaction(() => this.insertPrepared(prepared, now))
       insert()
-
-      const task = this.repository.get(id)
+      const task = this.repository.get(prepared.row.id)
       if (!task) throw new Error('创建任务失败')
       this.emitChanged()
       return task
     } catch (error) {
-      await Promise.all(savedImages.map((image) => this.media.deleteFiles(image.fileName, image.thumbName)))
+      await this.cleanupImages(prepared.savedImages)
       throw error
     }
+  }
+
+  async createMany(inputs: CreateTaskInput[]): Promise<Task[]> {
+    if (!Array.isArray(inputs) || inputs.length === 0) {
+      throw new Error('没有可创建的任务')
+    }
+    if (inputs.length > 20) {
+      throw new Error('一次最多添加 20 个任务')
+    }
+    const now = nowIso()
+    const preparedList: Array<{ row: TaskRow; savedImages: SavedImage[] }> = []
+    try {
+      for (const input of inputs) {
+        preparedList.push(await this.prepareCreate(input, now))
+      }
+    } catch (error) {
+      for (const prepared of preparedList) {
+        await this.cleanupImages(prepared.savedImages)
+      }
+      throw error
+    }
+
+    try {
+      const insert = this.db.transaction(() => {
+        for (const prepared of preparedList) {
+          this.insertPrepared(prepared, now)
+        }
+      })
+      insert()
+    } catch (error) {
+      for (const prepared of preparedList) {
+        await this.cleanupImages(prepared.savedImages)
+      }
+      throw error
+    }
+
+    const created = preparedList
+      .map((prepared) => this.repository.get(prepared.row.id))
+      .filter((task): task is Task => Boolean(task))
+    if (created.length !== preparedList.length) throw new Error('创建任务失败')
+    this.emitChanged()
+    return created
   }
 
   update(id: string, patch: UpdateTaskInput): Task {
@@ -575,6 +656,100 @@ export class TaskService {
     this.emitChanged()
   }
 
+  addChecklistItem(taskId: string, title: string): Task {
+    const task = this.repository.get(taskId)
+    if (!task) throw new Error('任务不存在')
+    const value = cleanChecklistTitle(title)
+    const now = nowIso()
+    const row: ChecklistRow = {
+      id: randomUUID(),
+      task_id: taskId,
+      title: value,
+      done: 0,
+      sort_order: this.checklistRepository.maxSortOrder(taskId) + 1,
+      created_at: now,
+      updated_at: now
+    }
+    const run = this.db.transaction(() => {
+      this.checklistRepository.insert(row)
+      this.repository.update(taskId, { updated_at: now })
+    })
+    run()
+    const updated = this.repository.get(taskId)
+    if (!updated) throw new Error('任务不存在')
+    this.emitChanged()
+    return updated
+  }
+
+  updateChecklistItem(itemId: string, patch: UpdateChecklistItemInput): Task {
+    const item = this.checklistRepository.getRow(itemId)
+    if (!item) throw new Error('子项不存在')
+    const now = nowIso()
+    const fields: Partial<Pick<ChecklistRow, 'title' | 'done' | 'updated_at'>> = {
+      updated_at: now
+    }
+    if (patch.title !== undefined) fields.title = cleanChecklistTitle(patch.title)
+    if (typeof patch.done === 'boolean') fields.done = patch.done ? 1 : 0
+
+    const run = this.db.transaction(() => {
+      this.checklistRepository.update(itemId, fields)
+      this.repository.update(item.task_id, { updated_at: now })
+    })
+    run()
+    const task = this.repository.get(item.task_id)
+    if (!task) throw new Error('任务不存在')
+    this.emitChanged()
+    return task
+  }
+
+  deleteChecklistItem(itemId: string): Task {
+    const item = this.checklistRepository.getRow(itemId)
+    if (!item) throw new Error('子项不存在')
+    const now = nowIso()
+    const run = this.db.transaction(() => {
+      this.checklistRepository.delete(itemId)
+      const remaining = this.checklistRepository.listRowsByTask(item.task_id)
+      remaining.forEach((row, index) => {
+        if (row.sort_order !== index) {
+          this.checklistRepository.update(row.id, { sort_order: index })
+        }
+      })
+      this.repository.update(item.task_id, { updated_at: now })
+    })
+    run()
+    const task = this.repository.get(item.task_id)
+    if (!task) throw new Error('任务不存在')
+    this.emitChanged()
+    return task
+  }
+
+  moveChecklistItem(itemId: string, direction: 'up' | 'down'): Task {
+    const item = this.checklistRepository.getRow(itemId)
+    if (!item) throw new Error('子项不存在')
+    const rows = this.checklistRepository.listRowsByTask(item.task_id)
+    const index = rows.findIndex((row) => row.id === itemId)
+    const target = direction === 'up' ? index - 1 : index + 1
+    if (index < 0 || target < 0 || target >= rows.length) {
+      const task = this.repository.get(item.task_id)
+      if (!task) throw new Error('任务不存在')
+      return task
+    }
+    const reordered = [...rows]
+    ;[reordered[index], reordered[target]] = [reordered[target], reordered[index]]
+    const now = nowIso()
+    const run = this.db.transaction(() => {
+      reordered.forEach((row, position) => {
+        this.checklistRepository.update(row.id, { sort_order: position })
+      })
+      this.repository.update(item.task_id, { updated_at: now })
+    })
+    run()
+    const task = this.repository.get(item.task_id)
+    if (!task) throw new Error('任务不存在')
+    this.emitChanged()
+    return task
+  }
+
   batchDeleteSnapshots(ids: string[]): DeletedTaskSnapshot[] {
     const snapshots: DeletedTaskSnapshot[] = []
     const run = this.db.transaction(() => {
@@ -583,8 +758,9 @@ export class TaskService {
         if (!row) continue
         const screenshots = this.repository.listScreenshotsForTask(id)
         const activities = this.activityRepository.listRowsByTask(id)
+        const checklist = this.checklistRepository.listRowsByTask(id)
         this.repository.delete(id)
-        snapshots.push({ task: row, screenshots, activities })
+        snapshots.push({ task: row, screenshots, activities, checklist })
       }
     })
     run()
@@ -608,9 +784,10 @@ export class TaskService {
     if (!row) return null
     const screenshots = this.repository.listScreenshotsForTask(id)
     const activities = this.activityRepository.listRowsByTask(id)
+    const checklist = this.checklistRepository.listRowsByTask(id)
     this.repository.delete(id)
     this.emitChanged()
-    return { task: row, screenshots, activities }
+    return { task: row, screenshots, activities, checklist }
   }
 
   restoreDeleted(snapshot: DeletedTaskSnapshot): Task {
@@ -632,6 +809,9 @@ export class TaskService {
       }
       for (const activity of snapshot.activities ?? []) {
         this.activityRepository.insert(activity)
+      }
+      for (const item of snapshot.checklist ?? []) {
+        this.checklistRepository.insert(item)
       }
     })
     restore()

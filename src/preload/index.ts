@@ -39,11 +39,13 @@ const api: TaskmindApi = {
   },
   tasks: {
     list: (view, projectId = null) => invoke(IPC.tasksList, view, projectId),
+    listAll: () => invoke(IPC.tasksListAll),
     counts: (projectId = null) => invoke(IPC.tasksCounts, projectId),
     search: (query) => invoke(IPC.tasksSearch, query),
     suggestProject: (input) => invoke(IPC.tasksSuggestProject, input),
     get: (id) => invoke(IPC.tasksGet, id),
     create: (input) => invoke(IPC.tasksCreate, input),
+    createMany: (inputs) => invoke(IPC.tasksCreateMany, inputs),
     update: (id, patch) => invoke(IPC.tasksUpdate, id, patch),
     transition: (id, action) => invoke(IPC.tasksTransition, id, action),
     delete: (id) => invoke(IPC.tasksDelete, id),
@@ -55,6 +57,10 @@ const api: TaskmindApi = {
     activityBetween: (startIso, endIso) =>
       invoke(IPC.tasksActivityBetween, startIso, endIso),
     snooze: (id, option) => invoke(IPC.tasksSnooze, id, option),
+    addChecklistItem: (taskId, title) => invoke(IPC.tasksChecklistAdd, taskId, title),
+    updateChecklistItem: (id, patch) => invoke(IPC.tasksChecklistUpdate, id, patch),
+    deleteChecklistItem: (id) => invoke(IPC.tasksChecklistDelete, id),
+    moveChecklistItem: (id, direction) => invoke(IPC.tasksChecklistMove, id, direction),
     addScreenshot: (taskId, input) => invoke(IPC.tasksAddScreenshot, taskId, input),
     deleteScreenshot: (id) => invoke(IPC.tasksDeleteScreenshot, id)
   },
@@ -71,7 +77,9 @@ const api: TaskmindApi = {
   },
   updates: {
     check: () => invoke(IPC.updatesCheck),
-    openRelease: () => invoke(IPC.updatesOpenRelease)
+    openRelease: () => invoke(IPC.updatesOpenRelease),
+    download: () => invoke(IPC.updatesDownload),
+    install: () => invoke(IPC.updatesInstall)
   },
   ai: {
     extract: (imageDataUrls) => invoke(IPC.aiExtract, imageDataUrls),
@@ -106,6 +114,7 @@ const api: TaskmindApi = {
     getInfo: () => invoke(IPC.appGetInfo),
     openDataDir: () => invoke(IPC.appOpenDataDir),
     copyText: (text) => invoke(IPC.appCopyText, text),
+    saveTextFile: (input) => invoke(IPC.appSaveTextFile, input),
     quit: () => invoke(IPC.appQuit)
   },
   events: {

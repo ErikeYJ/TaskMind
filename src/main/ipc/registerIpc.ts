@@ -1,4 +1,6 @@
-import { app, clipboard, ipcMain, shell } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell } from 'electron'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { IPC } from '../../shared/api'
 import { APP_NAME, APP_VERSION } from '../../shared/constants'
 import {
@@ -9,16 +11,22 @@ import {
   aiExtractInputSchema,
   apiKeySchema,
   ballExpandedSchema,
+  checklistAddSchema,
+  checklistIdSchema,
+  checklistMoveSchema,
+  checklistUpdateSchema,
   completedBetweenSchema,
   copyTextSchema,
   createProjectInputSchema,
   projectArchiveInputSchema,
   projectMoveInputSchema,
   createTaskInputSchema,
+  createTaskManyInputSchema,
   projectIdFilterSchema,
   projectIdSchema,
   screenshotIdSchema,
   searchTasksSchema,
+  saveTextFileSchema,
   snoozeTaskSchema,
   suggestProjectInputSchema,
   settingsPatchSchema,
@@ -77,6 +85,8 @@ export function registerIpc(context: IpcContext): void {
     )
   })
 
+  handle(IPC.tasksListAll, () => tasks.listAll())
+
   handle(IPC.tasksCounts, (_event, projectId) => {
     return tasks.counts(projectIdFilterSchema.parse(projectId) ?? null)
   })
@@ -126,6 +136,12 @@ export function registerIpc(context: IpcContext): void {
     return tasks.create(createTaskInputSchema.parse(input))
   })
 
+  handle(IPC.tasksCreateMany, (_event, inputs) => {
+    return tasks.createMany(
+      createTaskManyInputSchema.parse(inputs)
+    )
+  })
+
   handle(IPC.tasksUpdate, (_event, id, patch) => {
     const parsedId = taskIdSchema.shape.id.parse(id)
     return tasks.update(parsedId, updateTaskInputSchema.parse(patch))
@@ -171,6 +187,25 @@ export function registerIpc(context: IpcContext): void {
   handle(IPC.tasksSnooze, (_event, id, option) => {
     const parsed = snoozeTaskSchema.parse({ id, option })
     return tasks.setSnooze(parsed.id, parsed.option)
+  })
+
+  handle(IPC.tasksChecklistAdd, (_event, taskId, title) => {
+    const parsed = checklistAddSchema.parse({ taskId, title })
+    return tasks.addChecklistItem(parsed.taskId, parsed.title)
+  })
+
+  handle(IPC.tasksChecklistUpdate, (_event, id, patch) => {
+    const parsed = checklistUpdateSchema.parse({ id, patch })
+    return tasks.updateChecklistItem(parsed.id, parsed.patch)
+  })
+
+  handle(IPC.tasksChecklistDelete, (_event, id) => {
+    return tasks.deleteChecklistItem(checklistIdSchema.shape.id.parse(id))
+  })
+
+  handle(IPC.tasksChecklistMove, (_event, id, direction) => {
+    const parsed = checklistMoveSchema.parse({ id, direction })
+    return tasks.moveChecklistItem(parsed.id, parsed.direction)
   })
 
   handle(IPC.tasksAddScreenshot, (_event, taskId, input) => {
@@ -257,6 +292,10 @@ export function registerIpc(context: IpcContext): void {
 
   handle(IPC.updatesOpenRelease, () => updates.openRelease())
 
+  handle(IPC.updatesDownload, () => updates.download())
+
+  handle(IPC.updatesInstall, () => updates.install())
+
   handle(IPC.appGetInfo, () => ({
     name: APP_NAME,
     version: app.getVersion() || APP_VERSION,
@@ -272,6 +311,37 @@ export function registerIpc(context: IpcContext): void {
 
   handle(IPC.appCopyText, (_event, text) => {
     clipboard.writeText(copyTextSchema.parse({ text }).text)
+  })
+
+  handle(IPC.appSaveTextFile, async (_event, input) => {
+    const parsed = saveTextFileSchema.parse(input)
+    const parent = mainWindow.getWindow() ?? undefined
+    let defaultDir = settings.getDataDir()
+    try {
+      defaultDir = app.getPath('documents')
+    } catch {
+      // fall back to the app data directory
+    }
+    const options = {
+      title: '导出文件',
+      defaultPath: join(defaultDir, parsed.defaultName),
+      filters: parsed.filters ?? [{ name: '文本文件', extensions: ['txt'] }]
+    }
+    const result = parent
+      ? await dialog.showSaveDialog(parent, options)
+      : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) {
+      return { ok: false, message: '已取消导出' }
+    }
+    try {
+      await writeFile(result.filePath, parsed.content, 'utf8')
+      return { ok: true, path: result.filePath, message: '已导出' }
+    } catch (error) {
+      return {
+        ok: false,
+        message: `导出失败：${error instanceof Error ? error.message : '未知错误'}`
+      }
+    }
   })
 
   handle(IPC.appQuit, () => {

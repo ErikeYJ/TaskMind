@@ -40,6 +40,7 @@ function task(
     createdAt: '2026-11-17T00:00:00.000Z',
     updatedAt: '2026-11-17T00:00:00.000Z',
     screenshots: [],
+    checklist: [],
     ...input,
     completedAt: input.completedAt ?? null
   }
@@ -57,7 +58,18 @@ describe('weekly report', () => {
           client: '李姐',
           projectId: gold.id,
           completedAt: '2026-11-18T03:00:00.000Z',
-          notes: '不要出现在周报'
+          notes: '不要出现在周报',
+          checklist: [
+            {
+              id: 'c1',
+              taskId: 't1',
+              title: '子项也不要出现在周报',
+              done: true,
+              sortOrder: 0,
+              createdAt: '2026-11-17T00:00:00.000Z',
+              updatedAt: '2026-11-17T00:00:00.000Z'
+            }
+          ]
         }),
         task({
           id: 't2',
@@ -98,6 +110,8 @@ describe('weekly report', () => {
     expect(report.groups[0].summary).toContain('本周在「金色花园安装」完成了 2 项工作')
     expect(report.groups[0].summary).toContain('李姐')
     expect(report.text).not.toContain('不要出现在周报')
+    expect(report.text).not.toContain('子项也不要出现在周报')
+    expect(report.markdown).not.toContain('子项也不要出现在周报')
     expect(report.text).toContain('【未关联项目】完成 1 项')
     expect(report.markdown).toContain('### 金色花园安装 · 完成 2 项')
     expect(report.markdown).toContain('> 本周在「金色花园安装」完成了 2 项工作')

@@ -28,7 +28,7 @@ import {
   type AiProvider,
   type ThemeMode
 } from '@shared/settings'
-import type { AppInfo, UpdateCheckResult } from '@shared/types'
+import type { AppInfo, UpdateCheckResult, UpdateDownloadResult } from '@shared/types'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTaskStore } from '../../stores/taskStore'
 import { toastError, toastInfo, toastSuccess } from '../../stores/toastStore'
@@ -129,6 +129,9 @@ export function SettingsDialog(): React.JSX.Element | null {
   const [resetPositionBusy, setResetPositionBusy] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false)
+  const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [updateDownload, setUpdateDownload] = useState<UpdateDownloadResult | null>(null)
 
   useEffect(() => {
     if (!open || !settings) return
@@ -140,6 +143,9 @@ export function SettingsDialog(): React.JSX.Element | null {
     setTestResult(null)
     setCheckingUpdate(false)
     setUpdateResult(null)
+    setDownloadingUpdate(false)
+    setInstallingUpdate(false)
+    setUpdateDownload(null)
   }, [open])
 
   useEffect(() => {
@@ -294,6 +300,7 @@ export function SettingsDialog(): React.JSX.Element | null {
 
   const checkUpdates = async (): Promise<void> => {
     setCheckingUpdate(true)
+    setUpdateDownload(null)
     try {
       const result = await window.taskmind.updates.check()
       setUpdateResult(result)
@@ -314,6 +321,43 @@ export function SettingsDialog(): React.JSX.Element | null {
       if (!result.ok) toastError(result.message)
     } catch (error) {
       toastError(getErrorMessage(error, '打开发布页失败'))
+    }
+  }
+
+  const downloadUpdate = async (): Promise<void> => {
+    setDownloadingUpdate(true)
+    setUpdateDownload(null)
+    try {
+      const result = await window.taskmind.updates.download()
+      setUpdateDownload(result)
+      if (result.ok) toastSuccess(result.message)
+      else if (result.fallbackToRelease) toastError(result.message)
+      else toastInfo(result.message)
+    } catch (error) {
+      const message = getErrorMessage(error, '自动下载更新失败')
+      setUpdateDownload({ ok: false, message, fallbackToRelease: true })
+      toastError(message)
+    } finally {
+      setDownloadingUpdate(false)
+    }
+  }
+
+  const installUpdate = async (): Promise<void> => {
+    setInstallingUpdate(true)
+    try {
+      const result = await window.taskmind.updates.install()
+      if (!result.ok) {
+        setUpdateDownload({ ok: false, message: result.message, fallbackToRelease: true })
+        toastError(result.message)
+      } else {
+        toastInfo(result.message)
+      }
+    } catch (error) {
+      const message = getErrorMessage(error, '安装更新失败')
+      setUpdateDownload({ ok: false, message, fallbackToRelease: true })
+      toastError(message)
+    } finally {
+      setInstallingUpdate(false)
     }
   }
 
@@ -815,14 +859,59 @@ export function SettingsDialog(): React.JSX.Element | null {
                             {updateResult.notes}
                           </pre>
                         ) : null}
-                        <Button
-                          size="xs"
-                          variant="soft"
-                          onClick={() => void openUpdateRelease()}
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          打开发布页
-                        </Button>
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-5 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
+                          当前版本未做代码签名，Windows 安装时可能提示 SmartScreen；更新不会静默安装，下载完成后由你确认重启。
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {updateDownload?.ok && updateDownload.readyToInstall ? (
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              loading={installingUpdate}
+                              onClick={() => void installUpdate()}
+                            >
+                              <Download className="h-3 w-3" />
+                              重启并安装更新
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              loading={downloadingUpdate}
+                              onClick={() => void downloadUpdate()}
+                            >
+                              <Download className="h-3 w-3" />
+                              下载并安装更新
+                            </Button>
+                          )}
+                          <Button
+                            size="xs"
+                            variant="soft"
+                            onClick={() => void openUpdateRelease()}
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            打开发布页
+                          </Button>
+                        </div>
+                        {updateDownload ? (
+                          <div
+                            className={cn(
+                              'text-[11px] leading-5',
+                              updateDownload.ok
+                                ? 'text-[var(--muted)]'
+                                : 'text-[var(--danger)]'
+                            )}
+                          >
+                            {updateDownload.message}
+                            {!updateDownload.ok && updateDownload.fallbackToRelease
+                              ? ' 可以点击「打开发布页」手动下载。'
+                              : ''}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] leading-5 text-[var(--muted)]">
+                            可以尝试自动下载安装；如果自动更新失败，会自动提示并保留「打开发布页」手动下载入口。
+                          </p>
+                        )}
                       </div>
                     ) : null}
                   </div>

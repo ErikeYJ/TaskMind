@@ -42,6 +42,9 @@ describe('project backup round-trip', () => {
         projectId: project.id,
         client: '李姐'
       })
+      tasks.addChecklistItem(task.id, '备份清单项 1')
+      const withChecklist = tasks.addChecklistItem(task.id, '备份清单项 2')
+      tasks.updateChecklistItem(withChecklist.checklist[0].id, { done: true })
       const backupPath = join(root, 'taskmind.db')
       await source.backup(backupPath)
       source.close()
@@ -72,6 +75,11 @@ describe('project backup round-trip', () => {
       expect(importedProject?.totalTaskCount).toBe(1)
       expect(importedTasks.get(task.id)?.projectId).toBe(project.id)
       expect(importedTasks.get(task.id)?.client).toBe('李姐')
+      expect(importedTasks.get(task.id)?.checklist.map((item) => item.title)).toEqual([
+        '备份清单项 1',
+        '备份清单项 2'
+      ])
+      expect(importedTasks.get(task.id)?.checklist[0].done).toBe(true)
       imported.close()
     } finally {
       await rm(root, { recursive: true, force: true })

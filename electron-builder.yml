@@ -2,6 +2,15 @@ appId: com.taskmind.app
 productName: TaskMind
 copyright: Copyright © 2026 TaskMind
 
+# 配置 CSC_LINK / CSC_KEY_PASSWORD 后 electron-builder 会自动签名；
+# 未配置证书时继续生成未签名安装包，并在应用内明确提示。
+# GitHub Release 需要同时上传 latest.yml 与 .blockmap 供 electron-updater 自动更新使用。
+publish:
+  provider: github
+  owner: ErikeYJ
+  repo: TaskMind
+  releaseType: release
+
 directories:
   output: release
   buildResources: build

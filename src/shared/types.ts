@@ -84,6 +84,21 @@ export interface UpdateProjectInput {
   pinned?: boolean
 }
 
+export interface ChecklistItem {
+  id: string
+  taskId: string
+  title: string
+  done: boolean
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UpdateChecklistItemInput {
+  title?: string
+  done?: boolean
+}
+
 export interface Task {
   id: string
   title: string
@@ -105,6 +120,7 @@ export interface Task {
   createdAt: string
   updatedAt: string
   screenshots: ScreenshotMeta[]
+  checklist: ChecklistItem[]
 }
 
 export interface ScreenshotInput {
@@ -159,7 +175,7 @@ export interface AiExtractionError {
 }
 
 export type AiExtractionResult =
-  | { ok: true; data: AiTaskExtraction }
+  | { ok: true; tasks: AiTaskExtraction[] }
   | { ok: false; error: AiExtractionError }
 
 export interface AiConnectionResult {
@@ -240,8 +256,37 @@ export interface UpdateOpenResult {
   message: string
 }
 
+export interface UpdateDownloadResult {
+  ok: boolean
+  message: string
+  readyToInstall?: boolean
+  fallbackToRelease?: boolean
+}
+
+export interface UpdateInstallResult {
+  ok: boolean
+  message: string
+}
+
 export interface ImportResult {
   ok: boolean
   message: string
   restartRequired?: boolean
+}
+
+export interface SaveTextFileFilter {
+  name: string
+  extensions: string[]
+}
+
+export interface SaveTextFileInput {
+  defaultName: string
+  content: string
+  filters?: SaveTextFileFilter[]
+}
+
+export interface SaveTextFileResult {
+  ok: boolean
+  path?: string
+  message: string
 }

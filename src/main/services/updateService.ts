@@ -1,7 +1,12 @@
 import { app, net, shell } from 'electron'
 import { APP_VERSION } from '../../shared/constants'
 import { compareVersions, normalizeVersion } from '../../shared/version'
-import type { UpdateCheckResult, UpdateOpenResult } from '../../shared/types'
+import type {
+  UpdateCheckResult,
+  UpdateDownloadResult,
+  UpdateInstallResult,
+  UpdateOpenResult
+} from '../../shared/types'
 
 const RELEASES_API = 'https://api.github.com/repos/ErikeYJ/TaskMind/releases/latest'
 const RELEASES_PAGE = 'https://github.com/ErikeYJ/TaskMind/releases/latest'
@@ -133,6 +138,70 @@ export class UpdateService {
       return { ok: true, message: '已打开发布页' }
     } catch {
       return { ok: false, message: '打开发布页失败' }
+    }
+  }
+
+  private async loadAutoUpdater(): Promise<typeof import('electron-updater')['autoUpdater']> {
+    const { autoUpdater } = await import('electron-updater')
+    autoUpdater.autoDownload = false
+    autoUpdater.autoInstallOnAppQuit = false
+    autoUpdater.allowPrerelease = false
+    return autoUpdater
+  }
+
+  async download(): Promise<UpdateDownloadResult> {
+    if (!app.isPackaged) {
+      return {
+        ok: false,
+        message: '开发模式下不能自动下载更新，请打开发布页手动下载',
+        fallbackToRelease: true
+      }
+    }
+    try {
+      const updater = await this.loadAutoUpdater()
+      const result = await updater.checkForUpdates()
+      const latestVersion = result?.updateInfo?.version
+        ? normalizeVersion(result.updateInfo.version)
+        : null
+      const currentVersion = app.getVersion() || APP_VERSION
+      if (!result || !latestVersion) {
+        return {
+          ok: false,
+          message: '暂时没有可用的更新信息，请打开发布页手动下载',
+          fallbackToRelease: true
+        }
+      }
+      if (compareVersions(latestVersion, currentVersion) <= 0) {
+        return { ok: false, message: '当前已是最新版本，无需下载', fallbackToRelease: false }
+      }
+      await updater.downloadUpdate()
+      return {
+        ok: true,
+        readyToInstall: true,
+        message: `v${latestVersion} 更新已下载，重启后完成安装`
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        message: `自动下载更新失败：${error instanceof Error ? error.message : '未知错误'}`,
+        fallbackToRelease: true
+      }
+    }
+  }
+
+  async install(): Promise<UpdateInstallResult> {
+    if (!app.isPackaged) {
+      return { ok: false, message: '开发模式下不能自动安装更新，请打开发布页手动下载' }
+    }
+    try {
+      const updater = await this.loadAutoUpdater()
+      updater.quitAndInstall(false, true)
+      return { ok: true, message: '正在重启并安装更新' }
+    } catch (error) {
+      return {
+        ok: false,
+        message: `安装更新失败：${error instanceof Error ? error.message : '未知错误'}，请打开发布页手动下载`
+      }
     }
   }
 }

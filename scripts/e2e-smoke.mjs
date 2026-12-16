@@ -2,7 +2,7 @@ import { _electron as electron } from 'playwright-core'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -19,6 +19,9 @@ const imagePath = process.env.TEST_IMAGE_PATH
 const secondImagePath = process.env.TEST_IMAGE_PATH_2
   ? resolve(process.env.TEST_IMAGE_PATH_2)
   : join(artifacts, 'ai-input-2.png')
+const multiImagePath = process.env.TEST_IMAGE_PATH_MULTI
+  ? resolve(process.env.TEST_IMAGE_PATH_MULTI)
+  : join(artifacts, 'ai-input-multi.png')
 const envAiKey = process.env.TASKMIND_AI_KEY?.trim() ?? ''
 const inputAiKey = process.env.E2E_ENTER_KEY?.trim() ?? ''
 const hasAiKey = Boolean(envAiKey || inputAiKey)
@@ -101,6 +104,24 @@ async function dismissToasts(page) {
     await button.click().catch(() => {})
     await page.waitForTimeout(150)
   }
+}
+
+async function stubSaveDialog(targetPath) {
+  await electronApp.evaluate(({ dialog }, filePath) => {
+    if (!globalThis.__taskmindOrigShowSaveDialog) {
+      globalThis.__taskmindOrigShowSaveDialog = dialog.showSaveDialog
+    }
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, targetPath)
+}
+
+async function restoreSaveDialog() {
+  await electronApp.evaluate(({ dialog }) => {
+    if (globalThis.__taskmindOrigShowSaveDialog) {
+      dialog.showSaveDialog = globalThis.__taskmindOrigShowSaveDialog
+      delete globalThis.__taskmindOrigShowSaveDialog
+    }
+  })
 }
 
 async function main() {
@@ -427,7 +448,7 @@ async function main() {
   await mainPage.getByText('已复制到剪贴板').last().waitFor({ timeout: 10_000 })
   await dismissToasts(mainPage)
 
-  await weeklyDialog.getByRole('button', { name: 'Markdown' }).click()
+  await weeklyDialog.getByRole('button', { name: 'Markdown', exact: true }).click()
   await mainPage.waitForTimeout(250)
   const weeklyPreview = weeklyDialog.locator('textarea[aria-label="整份周报预览"]')
   const markdownPreview = await weeklyPreview.inputValue()
@@ -495,6 +516,25 @@ async function main() {
   assert.ok(customPreview.includes('这段时间'), 'custom range preview missing custom wording')
   await weeklyDialog.getByRole('button', { name: '回到本周' }).click()
   await weeklyDialog.getByText('完成 4 项', { exact: true }).waitFor({ timeout: 10_000 })
+  await weeklyDialog.getByRole('button', { name: '导出 Markdown 文件' }).waitFor({
+    timeout: 10_000
+  })
+
+  if (process.env.E2E_TEST_EXPORT === '1') {
+    const weeklyMarkdownPath = join(artifacts, 'weekly-e2e.md')
+    await rm(weeklyMarkdownPath, { force: true })
+    await stubSaveDialog(weeklyMarkdownPath)
+    try {
+      await weeklyDialog.getByRole('button', { name: '导出 Markdown 文件' }).click()
+      await mainPage.getByText('已导出 Markdown 文件').last().waitFor({ timeout: 20_000 })
+      const exportedMarkdown = await readFile(weeklyMarkdownPath, 'utf8')
+      assert.ok(exportedMarkdown.includes('工作小结'), 'weekly markdown export missing content')
+    } finally {
+      await restoreSaveDialog()
+    }
+    await rm(weeklyMarkdownPath, { force: true })
+    await dismissToasts(mainPage)
+  }
 
   await weeklyDialog.getByRole('button', { name: '关闭' }).click()
   await weeklyDialog.waitFor({ state: 'hidden' })
@@ -1041,6 +1081,190 @@ async function main() {
   await originalRepeatDetail.waitFor({ state: 'hidden' })
   await mainPage.getByRole('button', { name: /未完成/ }).first().click()
   await mainPage.getByRole('heading', { name: '未完成' }).waitFor({ timeout: 10_000 })
+
+  log('testing checklist items, reorder and completion prompt')
+  await mainPage.getByRole('button', { name: '添加任务' }).first().click()
+  const checklistDialog = mainPage.getByRole('dialog').filter({ hasText: '添加任务' })
+  await checklistDialog.waitFor()
+  await checklistDialog.locator('#task-title').fill('E2E 清单任务')
+  await checklistDialog.locator('#task-client').fill('清单客户')
+  await checklistDialog.getByRole('button', { name: '添加任务' }).click()
+  await mainPage.getByText('任务已添加').last().waitFor({ timeout: 15_000 })
+  await checklistDialog.waitFor({ state: 'hidden' })
+  await dismissToasts(mainPage)
+
+  const checklistCard = mainPage
+    .locator('div[role="button"]')
+    .filter({ hasText: 'E2E 清单任务' })
+    .first()
+  await checklistCard.waitFor({ timeout: 10_000 })
+  await checklistCard.click()
+  const checklistDetail = mainPage.getByRole('dialog').filter({ hasText: 'E2E 清单任务' })
+  await checklistDetail.waitFor({ timeout: 10_000 })
+  const checklistSection = checklistDetail
+    .locator('section')
+    .filter({ hasText: '检查清单' })
+  const addItemInput = checklistDetail.getByLabel('添加子项')
+  await addItemInput.fill('联系客户')
+  await addItemInput.press('Enter')
+  await checklistSection.getByText('联系客户', { exact: true }).waitFor({ timeout: 10_000 })
+  await addItemInput.fill('备料')
+  await checklistDetail.getByRole('button', { name: '添加', exact: true }).click()
+  await checklistSection.getByText('备料', { exact: true }).waitFor({ timeout: 10_000 })
+  await addItemInput.fill('上门安装')
+  await addItemInput.press('Enter')
+  await checklistSection.getByText('上门安装', { exact: true }).waitFor({ timeout: 10_000 })
+
+  await checklistDetail
+    .getByRole('button', { name: '编辑子项 备料' })
+    .click({ force: true })
+  const editItemInput = checklistDetail.getByRole('textbox', {
+    name: '编辑子项',
+    exact: true
+  })
+  await editItemInput.fill('准备材料')
+  await checklistDetail.getByRole('button', { name: '保存', exact: true }).click()
+  await checklistSection.getByText('准备材料', { exact: true }).waitFor({ timeout: 10_000 })
+
+  await checklistDetail
+    .getByRole('button', { name: '上移子项 上门安装' })
+    .click({ force: true })
+  await mainPage.waitForTimeout(300)
+  const reordered = await checklistSection.locator('li').allTextContents()
+  assert.ok(
+    reordered[1].includes('上门安装') && reordered[2].includes('准备材料'),
+    `checklist reorder failed: ${JSON.stringify(reordered)}`
+  )
+
+  await checklistDetail
+    .getByRole('button', { name: '删除子项 准备材料' })
+    .click({ force: true })
+  await mainPage.waitForTimeout(300)
+  assert.equal(
+    await checklistSection.getByText('准备材料', { exact: true }).count(),
+    0,
+    'checklist delete failed'
+  )
+
+  await checklistDetail
+    .getByRole('checkbox', { name: '切换子项 联系客户' })
+    .click()
+  await mainPage.waitForFunction(() => {
+    const checkbox = document.querySelector('[aria-label="切换子项 联系客户"]')
+    return checkbox?.getAttribute('aria-checked') === 'true'
+  })
+  await mainPage.waitForTimeout(250)
+  await mainPage.screenshot({ path: join(artifacts, '16-checklist.png') })
+  await checklistDetail.getByRole('button', { name: '关闭' }).click()
+  await checklistDetail.waitFor({ state: 'hidden' })
+  await checklistCard.getByText('1/2', { exact: true }).waitFor({ timeout: 10_000 })
+
+  await checklistCard.click()
+  const checklistDetailAgain = mainPage
+    .getByRole('dialog')
+    .filter({ hasText: 'E2E 清单任务' })
+  await checklistDetailAgain.waitFor({ timeout: 10_000 })
+  await checklistDetailAgain
+    .getByRole('checkbox', { name: '切换子项 上门安装' })
+    .click()
+  await checklistDetailAgain
+    .getByText('清单已全部勾选，是否将任务标记为已完成？')
+    .waitFor({ timeout: 10_000 })
+  await checklistDetailAgain.getByRole('button', { name: '标记完成' }).click()
+  await mainPage.getByText('完成成功').last().waitFor({ timeout: 15_000 })
+  await dismissToasts(mainPage)
+  await checklistDetailAgain.getByRole('button', { name: '关闭' }).click()
+  await checklistDetailAgain.waitFor({ state: 'hidden' })
+  await checklistCard.waitFor({ state: 'hidden', timeout: 10_000 })
+
+  log('testing export dialog and CSV options')
+  await mainPage.getByRole('button', { name: '导出数据' }).click()
+  const exportDialog = mainPage.getByRole('dialog').filter({ hasText: '导出字段' })
+  await exportDialog.waitFor({ timeout: 10_000 })
+  await exportDialog.getByText('任务 CSV', { exact: true }).waitFor({ timeout: 10_000 })
+  const contentOption = exportDialog.getByLabel('任务内容（可选）')
+  const notesOption = exportDialog.getByLabel('备注（可选）')
+  assert.equal(await contentOption.isChecked(), false, 'task content should be off by default')
+  assert.equal(await notesOption.isChecked(), false, 'task notes should be off by default')
+  await contentOption.check()
+  assert.equal(await contentOption.isChecked(), true)
+  await contentOption.uncheck()
+
+  await exportDialog.getByRole('button', { name: '项目 CSV' }).click()
+  await exportDialog.getByLabel('项目名称').waitFor({ timeout: 10_000 })
+  await exportDialog.getByRole('button', { name: '任务 CSV' }).click()
+  await contentOption.waitFor({ timeout: 10_000 })
+
+  if (process.env.E2E_TEST_EXPORT === '1') {
+    const csvPath = join(artifacts, 'export-e2e.csv')
+    await rm(csvPath, { force: true })
+    await stubSaveDialog(csvPath)
+    try {
+      await exportDialog.getByRole('button', { name: '导出任务 CSV' }).click()
+      await mainPage.getByText('已导出任务 CSV').last().waitFor({ timeout: 20_000 })
+      const csvContent = await readFile(csvPath, 'utf8')
+      assert.equal(csvContent.charCodeAt(0), 0xfeff, 'CSV export missing UTF-8 BOM')
+      assert.ok(csvContent.includes('任务名称'), 'CSV export missing header')
+      assert.ok(csvContent.includes('E2E 清单任务'), 'CSV export missing task')
+    } finally {
+      await restoreSaveDialog()
+    }
+    await rm(csvPath, { force: true })
+    await exportDialog.waitFor({ state: 'hidden', timeout: 10_000 })
+  } else {
+    await exportDialog.getByRole('button', { name: '关闭' }).click()
+    await exportDialog.waitFor({ state: 'hidden' })
+  }
+  await dismissToasts(mainPage)
+
+  if (hasAiKey && existsSync(multiImagePath)) {
+    log('testing AI multi-task extraction')
+    await mainPage.getByRole('button', { name: '添加任务' }).first().click()
+    const multiDialog = mainPage.getByRole('dialog').filter({ hasText: '添加任务' })
+    await multiDialog.waitFor()
+    await multiDialog.locator('input[type="file"]').setInputFiles(multiImagePath)
+    await waitForAiOutcome(
+      mainPage,
+      multiDialog,
+      () => {
+        const inputs = Array.from(
+          document.querySelectorAll('input[id^="draft-"][id$="-title"]')
+        )
+        return (
+          inputs.length >= 2 &&
+          inputs.slice(0, 2).every((input) => input instanceof HTMLInputElement && input.value.trim().length > 0)
+        )
+      },
+      'multi-task',
+      60_000,
+      2
+    )
+    const multiCount = await multiDialog
+      .locator('input[id^="draft-"][id$="-title"]')
+      .count()
+    log(`AI multi-task drafts: ${multiCount}`)
+    assert.ok(multiCount >= 2, 'AI did not split the screenshot into multiple task drafts')
+    const editedDraftTitle = 'E2E 多任务第二条'
+    await multiDialog.locator('#draft-1-title').fill(editedDraftTitle)
+    await mainPage.waitForTimeout(250)
+    await mainPage.screenshot({ path: join(artifacts, '17-ai-multi-drafts.png') })
+    await multiDialog
+      .getByRole('button', { name: new RegExp(`^添加 ${multiCount} 个任务$`) })
+      .click()
+    await mainPage
+      .getByText(`已添加 ${multiCount} 个任务`)
+      .last()
+      .waitFor({ timeout: 20_000 })
+    await multiDialog.waitFor({ state: 'hidden' })
+    await dismissToasts(mainPage)
+    await mainPage
+      .locator('div[role="button"]')
+      .filter({ hasText: editedDraftTitle })
+      .first()
+      .waitFor({ timeout: 10_000 })
+  } else if (hasAiKey) {
+    log('multi-task test image missing, skipping multi-task AI test')
+  }
 
   assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('\n')}`)
   log('E2E smoke test passed')

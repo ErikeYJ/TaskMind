@@ -144,4 +144,31 @@ describe('TaskService', () => {
     service.transition(task.id, 'complete')
     expect(() => service.transition(task.id, 'start')).toThrow()
   })
+
+  it('creates multiple tasks atomically and cleans files on failure', async () => {
+    const created = await service.createMany([
+      {
+        title: '批量创建 1',
+        dueDate: getTodayString(),
+        screenshots: [{ dataUrl: 'data:image/png;base64,AAAA' }]
+      },
+      { title: '批量创建 2', client: '王老板' }
+    ])
+    expect(created.map((task) => task.title)).toEqual(['批量创建 1', '批量创建 2'])
+    expect(created[0].screenshots).toHaveLength(1)
+    expect(service.listAll()).toHaveLength(2)
+    expect(service.activities(created[1].id).map((item) => item.type)).toEqual(['created'])
+
+    const savedBefore = media.saved.length
+    const deletedBefore = media.deleted.length
+    await expect(
+      service.createMany([
+        { title: '会被回滚', screenshots: [{ dataUrl: 'data:image/png;base64,BBBB' }] },
+        { title: '   ' }
+      ])
+    ).rejects.toThrow('任务名称不能为空')
+    expect(media.saved.length).toBe(savedBefore + 1)
+    expect(media.deleted.length).toBeGreaterThan(deletedBefore)
+    expect(service.listAll()).toHaveLength(2)
+  })
 })

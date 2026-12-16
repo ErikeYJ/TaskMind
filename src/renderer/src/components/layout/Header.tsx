@@ -1,4 +1,4 @@
-import { Plus, Search, Settings2, Sparkles, X } from 'lucide-react'
+import { Download, Plus, Search, Settings2, Sparkles, X } from 'lucide-react'
 import { VIEW_LABELS, VIEW_SUBTITLES } from '@shared/constants'
 import { UNASSIGNED_PROJECT_FILTER } from '@shared/projects'
 import { useSettingsStore } from '../../stores/settingsStore'
@@ -11,6 +11,7 @@ export function Header(): React.JSX.Element {
   const openAdd = useTaskStore((state) => state.openAdd)
   const openSettings = useTaskStore((state) => state.openSettings)
   const openSearch = useTaskStore((state) => state.openSearch)
+  const openExport = useTaskStore((state) => state.openExport)
   const allProjects = useTaskStore((state) => state.allProjects)
   const projectFilterId = useTaskStore((state) => state.projectFilterId)
   const setProjectFilter = useTaskStore((state) => state.setProjectFilter)
@@ -79,6 +80,15 @@ export function Header(): React.JSX.Element {
             aria-label="搜索任务"
           >
             <Search className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={openExport}
+            title="导出数据"
+            aria-label="导出数据"
+          >
+            <Download className="h-4 w-4" />
           </Button>
           <Button
             variant="primary"

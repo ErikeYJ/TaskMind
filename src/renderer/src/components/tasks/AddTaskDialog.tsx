@@ -47,6 +47,19 @@ interface AddImage {
 
 type AiState = 'idle' | 'loading' | 'done' | 'error'
 
+function extractionToForm(extraction: AiTaskExtraction, projectId: string): TaskFormValue {
+  return {
+    ...EMPTY_TASK_FORM,
+    title: extraction.title,
+    client: extraction.client ?? '',
+    content: extraction.content,
+    notes: extraction.notes,
+    dueDate: extraction.dueDate ?? '',
+    dueTime: extraction.dueTime ?? '',
+    projectId
+  }
+}
+
 export function AddTaskDialog(): React.JSX.Element | null {
   const addOpen = useTaskStore((state) => state.addOpen)
   const initialImages = useTaskStore((state) => state.addInitialImages)
@@ -54,6 +67,7 @@ export function AddTaskDialog(): React.JSX.Element | null {
   const settings = useSettingsStore((state) => state.settings)
 
   const [form, setForm] = useState<TaskFormValue>(EMPTY_TASK_FORM)
+  const [drafts, setDrafts] = useState<TaskFormValue[]>([])
   const [images, setImages] = useState<AddImage[]>([])
   const [aiState, setAiState] = useState<AiState>('idle')
   const [aiError, setAiError] = useState<string | null>(null)
@@ -119,14 +133,37 @@ export function AddTaskDialog(): React.JSX.Element | null {
         setAiError(result.error.message)
         return
       }
+      if (result.tasks.length === 0) {
+        setAiState('error')
+        setAiError('没有识别到明确的任务，请手动填写或换一张截图')
+        return
+      }
 
+      if (result.tasks.length > 1) {
+        const selectedProject = form.projectId
+        const projectId =
+          selectedProject &&
+          useTaskStore
+            .getState()
+            .allProjects.some((project) => project.id === selectedProject)
+            ? selectedProject
+            : ''
+        setDrafts(result.tasks.map((task) => extractionToForm(task, projectId)))
+        setAiSkippedFields([])
+        setPendingAi(null)
+        setAiState('done')
+        return
+      }
+
+      const data = result.tasks[0]
+      setDrafts([])
       const editedSnapshot = { ...userEditedFields.current }
       setForm((current) => ({
         ...current,
-        ...mergeAiIntoForm(current, result.data, editedSnapshot).next
+        ...mergeAiIntoForm(current, data, editedSnapshot).next
       }))
       setAiSkippedFields(AI_FORM_FIELDS.filter((field) => Boolean(editedSnapshot[field])))
-      setPendingAi(result.data)
+      setPendingAi(data)
       setAiState('done')
     } catch (err) {
       if (generation !== aiGeneration.current) return
@@ -150,6 +187,18 @@ export function AddTaskDialog(): React.JSX.Element | null {
       aiTimer.current = null
       void runAiForImages(nextImages, generation)
     }, delay)
+  }
+
+  const handleDraftChange = (index: number, patch: Partial<TaskFormValue>): void => {
+    setDrafts((current) =>
+      current.map((draft, itemIndex) =>
+        itemIndex === index ? { ...draft, ...patch } : draft
+      )
+    )
+  }
+
+  const removeDraft = (index: number): void => {
+    setDrafts((current) => current.filter((_, itemIndex) => itemIndex !== index))
   }
 
   const handleFormChange = (patch: Partial<TaskFormValue>): void => {
@@ -305,6 +354,7 @@ export function AddTaskDialog(): React.JSX.Element | null {
       ...EMPTY_TASK_FORM,
       projectId: initialProjectId
     })
+    setDrafts([])
     setImages([])
     imagesRef.current = []
     userEditedFields.current = {}
@@ -354,28 +404,61 @@ export function AddTaskDialog(): React.JSX.Element | null {
   }
 
   const submit = async (): Promise<void> => {
+    if (saving) return
+    const toCreateInput = (source: TaskFormValue): CreateTaskInput => ({
+      title: source.title.trim(),
+      projectId: source.projectId || null,
+      client: source.client.trim() || null,
+      content: source.content,
+      notes: source.notes,
+      dueDate: source.dueDate || null,
+      dueTime: source.dueTime || null,
+      repeatRule: source.repeatRule || null,
+      screenshots: images.map((image) => ({
+        dataUrl: image.dataUrl,
+        fileName: image.fileName
+      }))
+    })
+
+    if (drafts.length > 0) {
+      const invalidIndex = drafts.findIndex((draft) => !draft.title.trim())
+      if (invalidIndex >= 0) {
+        setError(`请填写任务 ${invalidIndex + 1} 的名称`)
+        return
+      }
+      setSaving(true)
+      setError(null)
+      try {
+        const createdList = await window.taskmind.tasks.createMany(
+          drafts.map(toCreateInput)
+        )
+        closeAdd()
+        toastSuccess(`已添加 ${createdList.length} 个任务`)
+        await useTaskStore
+          .getState()
+          .setView(
+            createdList.length > 1
+              ? 'all_open'
+              : defaultViewForTask(createdList[0], getTodayString())
+          )
+      } catch (err) {
+        const message = getErrorMessage(err, '添加任务失败')
+        setError(message)
+        toastError(message)
+      } finally {
+        setSaving(false)
+      }
+      return
+    }
+
     if (!form.title.trim()) {
       setError('请先填写任务名称')
       return
     }
     setSaving(true)
     setError(null)
-    const input: CreateTaskInput = {
-      title: form.title.trim(),
-      projectId: form.projectId || null,
-      client: form.client.trim() || null,
-      content: form.content,
-      notes: form.notes,
-      dueDate: form.dueDate || null,
-      dueTime: form.dueTime || null,
-      repeatRule: form.repeatRule || null,
-      screenshots: images.map((image) => ({
-        dataUrl: image.dataUrl,
-        fileName: image.fileName
-      }))
-    }
     try {
-      const created = await window.taskmind.tasks.create(input)
+      const created = await window.taskmind.tasks.create(toCreateInput(form))
       closeAdd()
       toastSuccess('任务已添加')
       await useTaskStore.getState().setView(defaultViewForTask(created, getTodayString()))
@@ -402,12 +485,24 @@ export function AddTaskDialog(): React.JSX.Element | null {
         <div className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5 text-xs text-[var(--muted)]">
           <Loader2 className="mt-0.5 h-3.5 w-3.5 animate-spin text-[var(--primary)]" />
           <span>
-            AI 正在综合分析 {images.length} 张截图；你手动改过的字段会保留。
+            AI 正在综合分析 {images.length} 张截图，会合并同一任务的多条消息，也会拆分多个独立任务；你手动改过的字段会保留。
           </span>
         </div>
       )
     }
     if (aiState === 'done') {
+      if (drafts.length > 0) {
+        return (
+          <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <span>
+                AI 已识别出 {drafts.length} 个任务草稿，请逐条检查标题、项目和截止时间后再添加；不需要的草稿可以移除。
+              </span>
+            </div>
+          </div>
+        )
+      }
       return (
         <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300">
           <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -496,12 +591,46 @@ export function AddTaskDialog(): React.JSX.Element | null {
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
               <div className="min-w-0">
-                <TaskFields
-                  value={form}
-                  onChange={handleFormChange}
-                  disabled={saving}
-                  autoFocus
-                />
+                {drafts.length > 0 ? (
+                  <div className="space-y-4">
+                    {drafts.map((draft, index) => (
+                      <div
+                        key={index}
+                        className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] p-4"
+                      >
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--fg)]">
+                            任务 {index + 1}
+                          </span>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={saving}
+                            onClick={() => removeDraft(index)}
+                            title={`移除任务 ${index + 1}`}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            移除
+                          </Button>
+                        </div>
+                        <TaskFields
+                          value={draft}
+                          onChange={(patch) => handleDraftChange(index, patch)}
+                          disabled={saving}
+                          compact
+                          idPrefix={`draft-${index}`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <TaskFields
+                    value={form}
+                    onChange={handleFormChange}
+                    disabled={saving}
+                    autoFocus
+                  />
+                )}
               </div>
 
               <div className="min-w-0">
@@ -622,7 +751,7 @@ export function AddTaskDialog(): React.JSX.Element | null {
                   取消
                 </Button>
                 <Button variant="primary" size="md" loading={saving} onClick={() => void submit()}>
-                  添加任务
+                  {drafts.length > 1 ? `添加 ${drafts.length} 个任务` : '添加任务'}
                 </Button>
               </div>
             </div>

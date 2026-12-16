@@ -1,5 +1,7 @@
 import type { AppDatabase } from './database'
+import { ChecklistRepository } from './checklistRepository'
 import type {
+  ChecklistItem,
   RepeatRule,
   ScreenshotMeta,
   Task,
@@ -70,7 +72,11 @@ export function mapScreenshotRow(row: ScreenshotRow): ScreenshotMeta {
   }
 }
 
-export function mapTaskRow(row: TaskRow, screenshots: ScreenshotMeta[]): Task {
+export function mapTaskRow(
+  row: TaskRow,
+  screenshots: ScreenshotMeta[],
+  checklist: ChecklistItem[] = []
+): Task {
   return {
     id: row.id,
     title: row.title,
@@ -91,15 +97,19 @@ export function mapTaskRow(row: TaskRow, screenshots: ScreenshotMeta[]): Task {
     completedAt: row.completed_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    screenshots
+    screenshots,
+    checklist
   }
 }
 
 export class TaskRepository {
-  constructor(private readonly db: AppDatabase) {}
+  private readonly checklistRepository: ChecklistRepository
 
-  list(view: TaskView, today: string, projectId: string | null = null): Task[] {
-    const unassigned = projectId === UNASSIGNED_PROJECT_FILTER
+  constructor(private readonly db: AppDatabase) {
+    this.checklistRepository = new ChecklistRepository(db)
+  }
+
+  list(view: TaskView, today: string, projectId: string | null = null): Task[] {    const unassigned = projectId === UNASSIGNED_PROJECT_FILTER
     const projectClause = projectId
       ? unassigned
         ? ' AND project_id IS NULL'
@@ -145,8 +155,14 @@ export class TaskRepository {
     return this.withScreenshots(rows)
   }
 
-  listCompletedBetween(startIso: string, endIso: string): Task[] {
+  listAll(): Task[] {
     const rows = this.db
+      .prepare('SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC')
+      .all() as TaskRow[]
+    return this.withScreenshots(rows)
+  }
+
+  listCompletedBetween(startIso: string, endIso: string): Task[] {    const rows = this.db
       .prepare(
         `SELECT * FROM tasks
          WHERE status = 'done'
@@ -407,6 +423,14 @@ export class TaskRepository {
       list.push(mapScreenshotRow(shot))
       byTask.set(shot.task_id, list)
     }
-    return rows.map((row) => mapTaskRow(row, byTask.get(row.id) ?? []))
+    const checklistByTask = new Map<string, ChecklistItem[]>()
+    for (const item of this.checklistRepository.listForTasks(taskIds)) {
+      const list = checklistByTask.get(item.taskId) ?? []
+      list.push(item)
+      checklistByTask.set(item.taskId, list)
+    }
+    return rows.map((row) =>
+      mapTaskRow(row, byTask.get(row.id) ?? [], checklistByTask.get(row.id) ?? [])
+    )
   }
 }

@@ -25,6 +25,7 @@ interface TaskState {
   settingsOpen: boolean
   searchOpen: boolean
   weeklyReportOpen: boolean
+  exportOpen: boolean
   projects: Project[]
   archivedProjects: Project[]
   allProjects: Project[]
@@ -50,6 +51,8 @@ interface TaskState {
   closeSearch: () => void
   openWeeklyReport: () => void
   closeWeeklyReport: () => void
+  openExport: () => void
+  closeExport: () => void
   openProjectEditor: (
     project?: Project | null,
     onCreated?: (project: Project) => void
@@ -74,6 +77,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   settingsOpen: false,
   searchOpen: false,
   weeklyReportOpen: false,
+  exportOpen: false,
   projects: [],
   archivedProjects: [],
   allProjects: [],
@@ -295,32 +299,47 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       settingsOpen: false,
       searchOpen: false,
       weeklyReportOpen: false,
+      exportOpen: false,
       projectEditorOpen: false,
       addOpen: true,
       addInitialImages: images
     }),
   closeAdd: () => set({ addOpen: false, addInitialImages: [] }),
-  openSettings: () => set({ settingsOpen: true, searchOpen: false, weeklyReportOpen: false }),
+  openSettings: () =>
+    set({ settingsOpen: true, searchOpen: false, weeklyReportOpen: false, exportOpen: false }),
   closeSettings: () => set({ settingsOpen: false }),
-  openSearch: () => set({ searchOpen: true, weeklyReportOpen: false }),
+  openSearch: () => set({ searchOpen: true, weeklyReportOpen: false, exportOpen: false }),
   closeSearch: () => set({ searchOpen: false }),
   openWeeklyReport: () =>
     set({
       weeklyReportOpen: true,
       searchOpen: false,
       settingsOpen: false,
+      exportOpen: false,
       addOpen: false,
       projectEditorOpen: false,
       detailOpen: false
     }),
   closeWeeklyReport: () => set({ weeklyReportOpen: false }),
+  openExport: () =>
+    set({
+      exportOpen: true,
+      searchOpen: false,
+      settingsOpen: false,
+      weeklyReportOpen: false,
+      addOpen: false,
+      projectEditorOpen: false,
+      detailOpen: false
+    }),
+  closeExport: () => set({ exportOpen: false }),
   openProjectEditor: (project = null, onCreated) =>
     set({
       projectEditorOpen: true,
       editingProject: project,
       projectEditorOnCreated: onCreated ?? null,
       settingsOpen: false,
-      searchOpen: false
+      searchOpen: false,
+      exportOpen: false
     }),
   closeProjectEditor: () =>
     set({ projectEditorOpen: false, editingProject: null, projectEditorOnCreated: null }),

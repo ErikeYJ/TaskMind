@@ -42,6 +42,43 @@ export const updateTaskInputSchema = z
   })
   .strict()
 
+export const createTaskManyInputSchema = z
+  .array(createTaskInputSchema)
+  .min(1, '没有可创建的任务')
+  .max(20, '一次最多添加 20 个任务')
+
+export const checklistTitleSchema = z.string().trim().min(1, '子项内容不能为空').max(200)
+
+export const checklistAddSchema = z
+  .object({
+    taskId: z.string().min(1).max(100),
+    title: checklistTitleSchema
+  })
+  .strict()
+
+export const checklistUpdateSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    patch: z
+      .object({
+        title: checklistTitleSchema.optional(),
+        done: z.boolean().optional()
+      })
+      .strict()
+  })
+  .strict()
+
+export const checklistIdSchema = z.object({
+  id: z.string().min(1).max(100)
+})
+
+export const checklistMoveSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    direction: z.enum(['up', 'down'])
+  })
+  .strict()
+
 export const taskIdSchema = z.object({
   id: z.string().min(1).max(100)
 })
@@ -117,6 +154,27 @@ export const snoozeTaskSchema = z
 export const copyTextSchema = z.object({
   text: z.string().max(200_000)
 })
+
+export const saveTextFileSchema = z
+  .object({
+    defaultName: z.string().trim().min(1).max(200),
+    content: z.string().max(50_000_000),
+    filters: z
+      .array(
+        z
+          .object({
+            name: z.string().trim().min(1).max(80),
+            extensions: z
+              .array(z.string().trim().min(1).max(10).regex(/^[a-z0-9]+$/i))
+              .min(1)
+              .max(5)
+          })
+          .strict()
+      )
+      .max(5)
+      .optional()
+  })
+  .strict()
 
 export const batchTransitionSchema = z
   .object({

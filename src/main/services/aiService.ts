@@ -2,17 +2,13 @@ import { APP_VERSION, MAX_SCREENSHOTS_PER_TASK } from '../../shared/constants'
 import {
   getLocalTimeZone,
   getTodayString,
-  isValidDateString,
-  isValidTimeString,
-  parseNaturalDate,
   toTimeString
 } from '../../shared/date'
-import { aiExtractionSchema } from '../../shared/schemas'
+import { parseAiTaskResponse } from '../../shared/aiExtraction'
 import type {
   AiConnectionResult,
   AiExtractionError,
-  AiExtractionResult,
-  AiTaskExtraction
+  AiExtractionResult
 } from '../../shared/types'
 import type { MediaService } from './mediaService'
 import type { SettingsService } from './settingsService'
@@ -46,60 +42,6 @@ function buildEndpoint(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, '')
   if (trimmed.endsWith('/chat/completions')) return trimmed
   return `${trimmed}/chat/completions`
-}
-
-function stripJsonFence(content: string): string {
-  const trimmed = content.trim()
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)
-  if (fenced) return fenced[1].trim()
-  const start = trimmed.indexOf('{')
-  const end = trimmed.lastIndexOf('}')
-  if (start >= 0 && end > start) return trimmed.slice(start, end + 1)
-  return trimmed
-}
-
-function normalizeExtraction(raw: unknown): AiTaskExtraction | null {
-  const parsed = aiExtractionSchema.safeParse(raw)
-  if (!parsed.success) return null
-  const data = parsed.data
-
-  const title = (data.title ?? '').trim()
-  if (!title) return null
-
-  let dueDate = typeof data.dueDate === 'string' ? data.dueDate.trim() : null
-  let dueTime = typeof data.dueTime === 'string' ? data.dueTime.trim() : null
-
-  if (dueDate && !isValidDateString(dueDate)) {
-    const natural = parseNaturalDate(`${dueDate} ${dueTime ?? ''}`)
-    dueDate = natural.dueDate
-    dueTime = dueTime ?? natural.dueTime
-  }
-
-  if (dueTime && !isValidTimeString(dueTime)) {
-    const natural = parseNaturalDate(dueTime)
-    dueTime = natural.dueTime
-    if (!dueDate) dueDate = natural.dueDate
-  }
-
-  if (!dueDate) {
-    dueDate = null
-    dueTime = null
-  } else if (dueTime && !isValidTimeString(dueTime)) {
-    dueTime = null
-  }
-
-  return {
-    title: title.slice(0, 200),
-    content: (data.content ?? '').trim().slice(0, 20_000),
-    client: data.client?.trim() || null,
-    dueDate,
-    dueTime,
-    notes: (data.notes ?? '').trim().slice(0, 10_000),
-    confidence:
-      typeof data.confidence === 'number' && Number.isFinite(data.confidence)
-        ? Math.max(0, Math.min(1, data.confidence))
-        : null
-  }
 }
 
 export class AiService {
@@ -210,26 +152,26 @@ export class AiService {
 
     const systemPrompt = [
       '你是 TaskMind 的任务提取助手。用户会给你一张或多张微信聊天截图。',
-      '这些截图属于同一个任务的不同部分或上下文，请综合所有截图提取一个待办任务。',
+      '一个聊天窗口里可能同时包含几件互相独立的工作，也可能只是同一件事的多条消息或多张截图。',
+      '请把同一件事的多条消息、多张截图合并成一个任务；把真正独立、需要分别跟进的不同工作拆成多个任务。',
+      '不要因为同一任务有多条消息或多张截图而生成重复任务，也不要漏掉真正独立的任务。',
       '只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。',
-      '输出字段：title、content、client、dueDate、dueTime、notes、confidence。',
-      'title：不超过 30 字的任务标题；content：任务详情；client：客户或来源，无法判断填 null；',
-      'dueDate：YYYY-MM-DD，无法确定填 null，不要编造；dueTime：HH:mm，无法确定填 null；',
-      'notes：给用户看的提醒/备注；confidence：0 到 1 之间的小数。',
-      '所有截图里的有用细节都要合并进 content 或 notes，不要遗漏，也不要重复。',
-      '如果多张截图里有多件事，只提取最紧急、最明确的一件，其余细节放进 content 或 notes。',
-      '如果截图不是任务，title 填空字符串。'
+      '输出格式：{"tasks":[{"title":"任务标题","content":"任务详情","client":"客户或来源或 null","dueDate":"YYYY-MM-DD或null","dueTime":"HH:mm或null","notes":"提醒或备注","confidence":0.9}]}',
+      '每个任务字段要求：title 不超过 30 字；content 写清地址、要求和要带的东西；client 无法判断填 null；',
+      'dueDate 无法确定填 null，不要编造；dueTime 无法确定填 null；notes 写提醒或备注；confidence 是 0 到 1 之间的小数。',
+      '所有截图里的有用细节都要合并进对应任务，不要遗漏，也不要重复。',
+      '最多提取 8 个任务；如果截图不是任务或没有明确任务，返回 {"tasks":[]}。'
     ].join('\n')
 
     const userPrompt = [
       `当前本地日期：${today}，当前时间：${nowTime}，时区：${timezone}。`,
-      `共有 ${imagePayloads.length} 张截图，请综合全部截图按上面的要求提取任务。只输出 JSON。`
+      `共有 ${imagePayloads.length} 张截图，请综合全部截图按上面的要求提取任务，可能是同一任务的多条消息，也可能是多个独立任务。只输出 JSON。`
     ].join('\n')
 
     const body = {
       model: this.settings.getPublic().ai.model,
       temperature: 0,
-      max_tokens: 2000,
+      max_tokens: 3000,
       messages: [
         { role: 'system', content: systemPrompt },
         {
@@ -264,10 +206,8 @@ export class AiService {
           continue
         }
 
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(stripJsonFence(content))
-        } catch {
+        const parsed = parseAiTaskResponse(content)
+        if (parsed.kind === 'invalid-json') {
           lastError = {
             code: 'BAD_RESPONSE',
             message: 'AI 返回的内容不是有效 JSON，请重试'
@@ -275,8 +215,7 @@ export class AiService {
           continue
         }
 
-        const normalized = normalizeExtraction(parsed)
-        if (!normalized) {
+        if (parsed.tasks.length === 0) {
           lastError = {
             code: 'NO_TASK',
             message: '没有识别到明确的任务，请手动填写或换一张截图'
@@ -284,7 +223,7 @@ export class AiService {
           continue
         }
 
-        return { ok: true, data: normalized }
+        return { ok: true, tasks: parsed.tasks }
       } catch (error) {
         if (error instanceof AiRequestError) {
           lastError = { code: error.code, message: error.message }

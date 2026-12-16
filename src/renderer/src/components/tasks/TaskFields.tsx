@@ -67,6 +67,7 @@ interface TaskFieldsProps {
   autoFocus?: boolean
   compact?: boolean
   projectHint?: string | null
+  idPrefix?: string
 }
 
 export function TaskFields({
@@ -75,7 +76,8 @@ export function TaskFields({
   disabled = false,
   autoFocus = false,
   compact = false,
-  projectHint = null
+  projectHint = null,
+  idPrefix = 'task'
 }: TaskFieldsProps): React.JSX.Element {
   const [natural, setNatural] = useState('')
   const [hint, setHint] = useState<string | null>(null)
@@ -119,11 +121,11 @@ export function TaskFields({
   return (
     <div className={cn('space-y-4', compact && 'space-y-3')}>
       <div>
-        <label className={labelClass()} htmlFor="task-title">
+        <label className={labelClass()} htmlFor={`${idPrefix}-title`}>
           任务名称 <span className="text-[var(--danger)]">*</span>
         </label>
         <input
-          id="task-title"
+          id={`${idPrefix}-title`}
           className={inputClass}
           value={value.title}
           onChange={(event) => onChange({ title: event.target.value })}
@@ -135,7 +137,7 @@ export function TaskFields({
       </div>
 
       <div>
-        <label className={labelClass()} htmlFor="task-project">
+        <label className={labelClass()} htmlFor={`${idPrefix}-project`}>
           项目
         </label>
         <div className="flex items-center gap-2">
@@ -144,7 +146,7 @@ export function TaskFields({
             style={selectedProject ? { backgroundColor: selectedProject.color } : undefined}
           />
           <select
-            id="task-project"
+            id={`${idPrefix}-project`}
             className={cn(inputClass, 'min-w-0 flex-1 cursor-pointer')}
             value={value.projectId}
             onChange={(event) => onChange({ projectId: event.target.value })}
@@ -181,11 +183,11 @@ export function TaskFields({
       </div>
 
       <div>
-        <label className={labelClass()} htmlFor="task-client">
+        <label className={labelClass()} htmlFor={`${idPrefix}-client`}>
           客户 / 来源
         </label>
         <input
-          id="task-client"
+          id={`${idPrefix}-client`}
           className={inputClass}
           value={value.client}
           onChange={(event) => onChange({ client: event.target.value })}
@@ -196,11 +198,11 @@ export function TaskFields({
       </div>
 
       <div>
-        <label className={labelClass()} htmlFor="task-content">
+        <label className={labelClass()} htmlFor={`${idPrefix}-content`}>
           任务内容
         </label>
         <textarea
-          id="task-content"
+          id={`${idPrefix}-content`}
           className={textareaClass}
           value={value.content}
           onChange={(event) => onChange({ content: event.target.value })}
@@ -297,11 +299,11 @@ export function TaskFields({
       </div>
 
       <div>
-        <label className={labelClass()} htmlFor="task-repeat">
+        <label className={labelClass()} htmlFor={`${idPrefix}-repeat`}>
           重复
         </label>
         <select
-          id="task-repeat"
+          id={`${idPrefix}-repeat`}
           className={cn(inputClass, 'cursor-pointer')}
           value={value.repeatRule}
           onChange={(event) =>
@@ -322,11 +324,11 @@ export function TaskFields({
       </div>
 
       <div>
-        <label className={labelClass()} htmlFor="task-notes">
+        <label className={labelClass()} htmlFor={`${idPrefix}-notes`}>
           备注
         </label>
         <textarea
-          id="task-notes"
+          id={`${idPrefix}-notes`}
           className={textareaClass}
           value={value.notes}
           onChange={(event) => onChange({ notes: event.target.value })}
