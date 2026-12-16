@@ -1,24 +1,133 @@
 import { useEffect, useMemo, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { addDays, addWeeks, format as formatDate, startOfWeek } from 'date-fns'
+import { addDays, addWeeks, format as formatDate, startOfDay, startOfWeek } from 'date-fns'
 import {
   AlertTriangle,
   CalendarRange,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   FileText,
   Loader2,
   RefreshCw,
+  TrendingUp,
   X
 } from 'lucide-react'
-import type { Task } from '@shared/types'
-import { buildWeeklyReport, type WeeklyReportFormat } from '@shared/weeklyReport'
+import { parseLocalDate, toDateString } from '@shared/date'
+import type { Task, TaskActivityEntry } from '@shared/types'
+import {
+  buildWeeklyReport,
+  type WeeklyReportFormat,
+  type WeeklyReportGroup
+} from '@shared/weeklyReport'
 import { useTaskStore } from '../../stores/taskStore'
 import { toastError, toastSuccess } from '../../stores/toastStore'
 import { getErrorMessage } from '../../lib/utils'
 import { Button } from '../ui/Button'
 import { cn } from '../../lib/utils'
+import { inputClass } from '../tasks/TaskFields'
+
+interface CustomRange {
+  start: Date
+  end: Date
+}
+
+interface GroupCardProps {
+  group: WeeklyReportGroup
+  copiedKey: string | null
+  overridden: boolean
+  onCopy: (key: string, summary: string) => void
+  onSummaryChange: (key: string, value: string) => void
+  onResetSummary: (key: string) => void
+}
+
+function GroupCard({
+  group,
+  copiedKey,
+  overridden,
+  onCopy,
+  onSummaryChange,
+  onResetSummary
+}: GroupCardProps): React.JSX.Element {
+  const isAdvanced = group.kind === 'advanced'
+  return (
+    <section className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]">
+      <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-4 py-3">
+        <span
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: group.color }}
+        />
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--fg)]">
+          {group.name}
+        </h3>
+        {isAdvanced ? (
+          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">
+            推进 · 未完成
+          </span>
+        ) : (
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300">
+            完成
+          </span>
+        )}
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+          {group.tasks.length} 项
+        </span>
+      </div>
+      <div className="px-4 py-3">
+        <ul className="space-y-1.5">
+          {group.tasks.map((task) => (
+            <li
+              key={task.id}
+              className="flex min-w-0 items-baseline gap-2 text-[12px] text-[var(--muted)]"
+            >
+              <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
+                {task.completedAt ? formatDate(new Date(task.completedAt), 'MM-dd') : '—'}
+              </span>
+              <span className="min-w-0 flex-1 text-[var(--fg)]">{task.title}</span>
+              {task.client ? (
+                <span className="shrink-0 text-[10px] text-[var(--muted)]">{task.client}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
+              一句话总结{overridden ? '（已修改）' : ''}
+            </div>
+            {overridden ? (
+              <button
+                type="button"
+                className="text-[10px] text-[var(--muted)] underline-offset-2 hover:text-[var(--fg)] hover:underline"
+                onClick={() => onResetSummary(group.overrideKey)}
+              >
+                恢复默认
+              </button>
+            ) : null}
+          </div>
+          <textarea
+            value={group.summary}
+            onChange={(event) => onSummaryChange(group.overrideKey, event.target.value)}
+            rows={2}
+            spellCheck={false}
+            aria-label={`${group.name} ${isAdvanced ? '推进' : '完成'}一句话总结`}
+            className="mt-1.5 w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-xs leading-5 text-[var(--fg)] outline-none transition focus:border-[var(--primary)] focus:ring-2 focus:ring-teal-500/15"
+          />
+          <Button
+            size="xs"
+            variant="soft"
+            className="mt-2"
+            onClick={() => onCopy(group.overrideKey, group.summary)}
+          >
+            <Copy className="h-3 w-3" />
+            {copiedKey === group.overrideKey ? '已复制' : '复制一句话'}
+          </Button>
+        </div>
+      </div>
+    </section>
+  )
+}
 
 export function WeeklyReportDialog(): React.JSX.Element | null {
   const open = useTaskStore((state) => state.weeklyReportOpen)
@@ -26,29 +135,54 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
   const projects = useTaskStore((state) => state.allProjects)
 
   const [weekOffset, setWeekOffset] = useState(0)
+  const [customMode, setCustomMode] = useState(false)
+  const [customStart, setCustomStart] = useState('')
+  const [customEnd, setCustomEnd] = useState('')
+  const [customApplied, setCustomApplied] = useState<CustomRange | null>(null)
+  const [customError, setCustomError] = useState<string | null>(null)
   const [format, setFormat] = useState<WeeklyReportFormat>('text')
   const [tasks, setTasks] = useState<Task[]>([])
+  const [activities, setActivities] = useState<TaskActivityEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [summaryOverrides, setSummaryOverrides] = useState<Record<string, string>>({})
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
-  const weekStart = useMemo(
+  const weekRangeStart = useMemo(
     () => startOfWeek(addWeeks(new Date(), weekOffset), { weekStartsOn: 1 }),
     [weekOffset]
   )
-  const weekEnd = useMemo(() => addDays(weekStart, 7), [weekStart])
-  const displayEnd = addDays(weekEnd, -1)
-  const rangeLabel = `${formatDate(weekStart, 'M月d日')} - ${formatDate(displayEnd, 'M月d日')}`
+  const customActive = customMode && customApplied !== null
+  const rangeStart = customActive && customApplied ? customApplied.start : weekRangeStart
+  const rangeEnd = useMemo(
+    () =>
+      customActive && customApplied
+        ? customApplied.end
+        : addDays(weekRangeStart, 7),
+    [customActive, customApplied, weekRangeStart]
+  )
+  const displayEnd = addDays(rangeEnd, -1)
+  const rangeLabel = `${formatDate(rangeStart, 'M月d日')} - ${formatDate(displayEnd, 'M月d日')}`
+  const startIso = rangeStart.toISOString()
+  const endIso = rangeEnd.toISOString()
 
   useEffect(() => {
     if (!open) return
     setWeekOffset(0)
+    setCustomMode(false)
+    setCustomStart('')
+    setCustomEnd('')
+    setCustomApplied(null)
+    setCustomError(null)
     setFormat('text')
     setTasks([])
+    setActivities([])
     setError(null)
     setDraft('')
+    setSummaryOverrides({})
+    setCopiedKey(null)
   }, [open])
 
   useEffect(() => {
@@ -57,10 +191,14 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
     setLoading(true)
     setError(null)
     void useTaskStore.getState().loadProjects()
-    window.taskmind.tasks
-      .completedBetween(weekStart.toISOString(), weekEnd.toISOString())
-      .then((completed) => {
-        if (!cancelled) setTasks(completed)
+    Promise.all([
+      window.taskmind.tasks.completedBetween(startIso, endIso),
+      window.taskmind.tasks.activityBetween(startIso, endIso)
+    ])
+      .then(([completed, activityEntries]) => {
+        if (cancelled) return
+        setTasks(completed)
+        setActivities(activityEntries)
       })
       .catch((err) => {
         if (!cancelled) setError(getErrorMessage(err, '读取本周任务失败'))
@@ -71,16 +209,27 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
     return () => {
       cancelled = true
     }
-  }, [open, weekStart, weekEnd, reloadKey])
+  }, [open, startIso, endIso, reloadKey])
 
   const report = useMemo(
     () =>
       buildWeeklyReport(tasks, projects, {
-        weekOffset,
-        weekStart,
-        weekEnd
+        weekOffset: customActive ? null : weekOffset,
+        weekStart: rangeStart,
+        weekEnd: rangeEnd,
+        activities,
+        summaryOverrides
       }),
-    [tasks, projects, weekOffset, weekStart, weekEnd]
+    [
+      tasks,
+      projects,
+      customActive,
+      weekOffset,
+      rangeStart,
+      rangeEnd,
+      activities,
+      summaryOverrides
+    ]
   )
   const generated = format === 'text' ? report.text : report.markdown
 
@@ -102,9 +251,64 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
     }
   }
 
-  const copyProject = (key: string, summary: string): void => {
-    void copyText(`${summary}`, `project-${key}`)
+  const clearSummaryOverrides = (): void => setSummaryOverrides({})
+
+  const changeWeek = (delta: number): void => {
+    setCustomMode(false)
+    setCustomApplied(null)
+    setCustomError(null)
+    clearSummaryOverrides()
+    setWeekOffset((current) => (delta < 0 ? current - 1 : Math.min(0, current + 1)))
   }
+
+  const backToThisWeek = (): void => {
+    setCustomMode(false)
+    setCustomApplied(null)
+    setCustomError(null)
+    clearSummaryOverrides()
+    setWeekOffset(0)
+  }
+
+  const enterCustomRange = (): void => {
+    setCustomStart(toDateString(rangeStart))
+    setCustomEnd(toDateString(displayEnd))
+    setCustomApplied({ start: rangeStart, end: rangeEnd })
+    setCustomMode(true)
+    setCustomError(null)
+    clearSummaryOverrides()
+  }
+
+  const applyCustomRange = (): void => {
+    const startDate = parseLocalDate(customStart)
+    const endDate = parseLocalDate(customEnd)
+    if (!startDate || !endDate) {
+      setCustomError('请选择有效的开始和结束日期')
+      return
+    }
+    if (startDate.getTime() > endDate.getTime()) {
+      setCustomError('开始日期不能晚于结束日期')
+      return
+    }
+    setCustomApplied({ start: startOfDay(startDate), end: addDays(startOfDay(endDate), 1) })
+    setCustomMode(true)
+    setCustomError(null)
+    clearSummaryOverrides()
+  }
+
+  const setSummaryOverride = (key: string, value: string): void => {
+    setSummaryOverrides((current) => ({ ...current, [key]: value }))
+  }
+
+  const resetSummaryOverride = (key: string): void => {
+    setSummaryOverrides((current) => {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) return current
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
+  }
+
+  const isEmpty = report.groups.length === 0 && report.advancedGroups.length === 0
 
   return (
     <Dialog.Root
@@ -126,44 +330,80 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
                   工作小结
                 </Dialog.Title>
                 <Dialog.Description className="mt-0.5 text-xs text-[var(--muted)]">
-                  按本周完成的任务整理，默认只包含项目、任务、客户和完成日期。
+                  按完成和推进整理，明确区分「完成」与「推进（未完成）」，默认只包含项目、任务、客户和完成日期。
                 </Dialog.Description>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setWeekOffset((current) => current - 1)}
-                title="上一周"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                上一周
-              </Button>
-              <span className="min-w-[128px] text-center text-xs font-medium text-[var(--fg)]">
-                {rangeLabel}
-              </span>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setWeekOffset((current) => Math.min(0, current + 1))}
-                disabled={weekOffset >= 0}
-                title="下一周"
-              >
-                下一周
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-              {weekOffset !== 0 ? (
-                <Button size="xs" variant="secondary" onClick={() => setWeekOffset(0)}>
-                  回到本周
-                </Button>
-              ) : null}
+              {!customMode ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => changeWeek(-1)}
+                    title="上一周"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    上一周
+                  </Button>
+                  <span className="min-w-[128px] text-center text-xs font-medium text-[var(--fg)]">
+                    {rangeLabel}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => changeWeek(1)}
+                    disabled={weekOffset >= 0}
+                    title="下一周"
+                  >
+                    下一周
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                  {weekOffset !== 0 ? (
+                    <Button size="xs" variant="secondary" onClick={backToThisWeek}>
+                      回到本周
+                    </Button>
+                  ) : null}
+                  <Button size="xs" variant="ghost" onClick={enterCustomRange}>
+                    自定义范围
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="date"
+                    className={cn(inputClass, 'h-8 w-[138px] text-xs')}
+                    value={customStart}
+                    onChange={(event) => setCustomStart(event.target.value)}
+                    aria-label="开始日期"
+                  />
+                  <span className="text-xs text-[var(--muted)]">至</span>
+                  <input
+                    type="date"
+                    className={cn(inputClass, 'h-8 w-[138px] text-xs')}
+                    value={customEnd}
+                    onChange={(event) => setCustomEnd(event.target.value)}
+                    aria-label="结束日期"
+                  />
+                  <Button size="xs" variant="primary" onClick={applyCustomRange}>
+                    应用
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={backToThisWeek}>
+                    回到本周
+                  </Button>
+                </>
+              )}
               <Dialog.Close asChild>
                 <Button variant="ghost" size="icon" title="关闭">
                   <X className="h-5 w-5" />
                 </Button>
               </Dialog.Close>
             </div>
+            {customError ? (
+              <div className="w-full text-right text-[11px] text-[var(--danger)]">
+                {customError}
+              </div>
+            ) : null}
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 lg:overflow-hidden">
@@ -186,7 +426,7 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
               </div>
             ) : (
               <div className="grid h-full grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
-                <div className="min-w-0 space-y-3 lg:h-full lg:overflow-y-auto lg:pr-1">
+                <div className="min-w-0 space-y-4 lg:h-full lg:overflow-y-auto lg:pr-1">
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
                     <span className="text-sm font-semibold text-[var(--fg)]">
                       完成 {report.totalTasks} 项
@@ -197,9 +437,15 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
                         ? ` · ${report.unassignedCount} 项未关联`
                         : ''}
                     </span>
+                    {report.advancedTotal > 0 ? (
+                      <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">
+                        <TrendingUp className="h-3 w-3" />
+                        推进 {report.advancedTotal} 项（未完成）
+                      </span>
+                    ) : null}
                   </div>
 
-                  {report.groups.length === 0 ? (
+                  {isEmpty ? (
                     <div className="flex flex-col items-center rounded-2xl border border-dashed border-[var(--border-strong)] px-6 py-16 text-center">
                       <CalendarRange className="h-7 w-7 text-[var(--muted)]" />
                       <p className="mt-3 text-sm font-medium text-[var(--fg)]">
@@ -210,66 +456,53 @@ export function WeeklyReportDialog(): React.JSX.Element | null {
                       </p>
                     </div>
                   ) : (
-                    report.groups.map((group) => (
-                      <section
-                        key={group.key}
-                        className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
-                      >
-                        <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-4 py-3">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: group.color }}
-                          />
-                          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--fg)]">
-                            {group.name}
-                          </h3>
-                          <span className="rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                            {group.tasks.length} 项
-                          </span>
-                        </div>
-                        <div className="px-4 py-3">
-                          <ul className="space-y-1.5">
-                            {group.tasks.map((task) => (
-                              <li
-                                key={task.id}
-                                className="flex min-w-0 items-baseline gap-2 text-[12px] text-[var(--muted)]"
-                              >
-                                <span className="shrink-0 font-mono text-[10px] text-[var(--muted)]">
-                                  {task.completedAt
-                                    ? formatDate(new Date(task.completedAt), 'MM-dd')
-                                    : '—'}
-                                </span>
-                                <span className="min-w-0 flex-1 text-[var(--fg)]">
-                                  {task.title}
-                                </span>
-                                {task.client ? (
-                                  <span className="shrink-0 text-[10px] text-[var(--muted)]">
-                                    {task.client}
-                                  </span>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ul>
-                          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2.5">
-                            <div className="text-[10px] font-medium uppercase tracking-wide text-[var(--muted)]">
-                              一句话总结
-                            </div>
-                            <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                              {group.summary}
-                            </p>
-                            <Button
-                              size="xs"
-                              variant="soft"
-                              className="mt-2"
-                              onClick={() => copyProject(group.key, group.summary)}
-                            >
-                              <Copy className="h-3 w-3" />
-                              {copiedKey === `project-${group.key}` ? '已复制' : '复制一句话'}
-                            </Button>
+                    <>
+                      {report.groups.length > 0 ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                            完成（{report.totalTasks} 项）
                           </div>
+                          {report.groups.map((group) => (
+                            <GroupCard
+                              key={group.overrideKey}
+                              group={group}
+                              copiedKey={copiedKey}
+                              overridden={Object.prototype.hasOwnProperty.call(
+                                summaryOverrides,
+                                group.overrideKey
+                              )}
+                              onCopy={(key, summary) => void copyText(summary, key)}
+                              onSummaryChange={setSummaryOverride}
+                              onResetSummary={resetSummaryOverride}
+                            />
+                          ))}
                         </div>
-                      </section>
-                    ))
+                      ) : null}
+
+                      {report.advancedGroups.length > 0 ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            <TrendingUp className="h-3.5 w-3.5 text-amber-500" />
+                            推进中（未完成 {report.advancedTotal} 项）
+                          </div>
+                          {report.advancedGroups.map((group) => (
+                            <GroupCard
+                              key={group.overrideKey}
+                              group={group}
+                              copiedKey={copiedKey}
+                              overridden={Object.prototype.hasOwnProperty.call(
+                                summaryOverrides,
+                                group.overrideKey
+                              )}
+                              onCopy={(key, summary) => void copyText(summary, key)}
+                              onSummaryChange={setSummaryOverride}
+                              onResetSummary={resetSummaryOverride}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </>
                   )}
                 </div>
 

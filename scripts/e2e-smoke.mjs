@@ -404,6 +404,16 @@ async function main() {
   await mainPage.getByText('已更新 2 个任务').last().waitFor({ timeout: 15_000 })
   await dismissToasts(mainPage)
 
+  log('starting a task to verify the weekly advanced section')
+  const progressCard = mainPage
+    .locator('div[role="button"]')
+    .filter({ hasText: '即时项目任务' })
+    .first()
+  await progressCard.waitFor({ timeout: 10_000 })
+  await progressCard.getByRole('button', { name: '开始' }).click()
+  await mainPage.getByText('开始成功').last().waitFor({ timeout: 15_000 })
+  await dismissToasts(mainPage)
+
   log('testing weekly report preview and copy')
   await mainPage.getByRole('button', { name: '本周总结' }).click()
   const weeklyDialog = mainPage.getByRole('dialog').filter({ hasText: '整份周报预览' })
@@ -423,6 +433,15 @@ async function main() {
   const markdownPreview = await weeklyPreview.inputValue()
   assert.ok(markdownPreview.includes('### 即时项目'), 'weekly report markdown missing project heading')
   assert.ok(markdownPreview.includes('批量任务 3'), 'weekly report markdown missing task')
+  assert.ok(
+    markdownPreview.includes('## 本周推进（尚未完成）'),
+    'weekly report markdown missing advanced section'
+  )
+  assert.ok(
+    markdownPreview.includes('即时项目任务'),
+    'weekly report markdown missing advanced task'
+  )
+  await weeklyDialog.getByText(/推进中（未完成 1 项）/).waitFor({ timeout: 10_000 })
   await weeklyDialog.getByRole('button', { name: '复制整份周报' }).click()
   await mainPage.getByText('已复制到剪贴板').last().waitFor({ timeout: 10_000 })
   await dismissToasts(mainPage)
@@ -433,6 +452,50 @@ async function main() {
   await weeklyDialog.getByText('上周还没有完成的任务').waitFor({ timeout: 10_000 })
   await weeklyDialog.getByRole('button', { name: '回到本周' }).click()
   await weeklyDialog.getByText('完成 4 项', { exact: true }).waitFor({ timeout: 10_000 })
+
+  const projectSummaryInput = weeklyDialog.getByLabel('即时项目 完成一句话总结')
+  await projectSummaryInput.fill('E2E 修改后的一句话')
+  await mainPage.waitForTimeout(300)
+  const editedPreview = await weeklyPreview.inputValue()
+  assert.ok(
+    editedPreview.includes('E2E 修改后的一句话'),
+    'edited project summary did not update the full report preview'
+  )
+  assert.ok(
+    editedPreview.includes('本周完成了 2 项未关联项目的工作'),
+    'editing one project summary changed another project'
+  )
+  await weeklyDialog.getByRole('button', { name: '恢复默认' }).click()
+  await mainPage.waitForTimeout(250)
+  const resetPreview = await weeklyPreview.inputValue()
+  assert.ok(
+    !resetPreview.includes('E2E 修改后的一句话'),
+    'restoring default summary failed'
+  )
+
+  log('testing weekly custom date range')
+  await weeklyDialog.getByRole('button', { name: '自定义范围' }).click()
+  const rangeStartInput = weeklyDialog.getByLabel('开始日期')
+  const rangeEndInput = weeklyDialog.getByLabel('结束日期')
+  await rangeStartInput.waitFor({ timeout: 10_000 })
+  await rangeStartInput.fill('2099-01-02')
+  await rangeEndInput.fill('2099-01-01')
+  await weeklyDialog.getByRole('button', { name: '应用' }).click()
+  await weeklyDialog.getByText('开始日期不能晚于结束日期').waitFor({ timeout: 10_000 })
+  const todayString = await mainPage.evaluate(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  })
+  await rangeStartInput.fill(todayString)
+  await rangeEndInput.fill(todayString)
+  await weeklyDialog.getByRole('button', { name: '应用' }).click()
+  await weeklyDialog.getByText('完成 4 项', { exact: true }).waitFor({ timeout: 10_000 })
+  const customPreview = await weeklyPreview.inputValue()
+  assert.ok(customPreview.includes('工作小结'), 'custom range preview missing title')
+  assert.ok(customPreview.includes('这段时间'), 'custom range preview missing custom wording')
+  await weeklyDialog.getByRole('button', { name: '回到本周' }).click()
+  await weeklyDialog.getByText('完成 4 项', { exact: true }).waitFor({ timeout: 10_000 })
+
   await weeklyDialog.getByRole('button', { name: '关闭' }).click()
   await weeklyDialog.waitFor({ state: 'hidden' })
 
@@ -908,6 +971,76 @@ async function main() {
     timeout: 10_000
   })
   await mainPage.screenshot({ path: join(artifacts, '12-project-restored.png') })
+
+  log('testing repeat task, snooze and activity timeline')
+  await mainPage.getByRole('button', { name: '添加任务' }).first().click()
+  const repeatDialog = mainPage.getByRole('dialog').filter({ hasText: '添加任务' })
+  await repeatDialog.waitFor()
+  await repeatDialog.locator('#task-title').fill('E2E 重复任务')
+  await repeatDialog.locator('#task-client').fill('重复客户')
+  await repeatDialog.getByRole('button', { name: '明天' }).click()
+  await repeatDialog.locator('#task-repeat').selectOption('weekly')
+  await repeatDialog.getByRole('button', { name: '添加任务' }).click()
+  await mainPage.getByText('任务已添加').last().waitFor({ timeout: 15_000 })
+  await repeatDialog.waitFor({ state: 'hidden' })
+  await dismissToasts(mainPage)
+
+  const repeatCard = mainPage
+    .locator('div[role="button"]')
+    .filter({ hasText: 'E2E 重复任务' })
+    .first()
+  await repeatCard.waitFor({ timeout: 10_000 })
+  await repeatCard.click()
+  const repeatDetail = mainPage.getByRole('dialog').filter({ hasText: 'E2E 重复任务' })
+  await repeatDetail.waitFor({ timeout: 10_000 })
+  await repeatDetail.getByText('活动时间线').waitFor({ timeout: 10_000 })
+  await repeatDetail.getByText('创建了任务').waitFor({ timeout: 10_000 })
+  await repeatDetail.getByText('每周', { exact: true }).waitFor({ timeout: 10_000 })
+
+  await repeatDetail.getByRole('button', { name: '10 分钟' }).click()
+  await mainPage.getByText('已设置稍后提醒：10 分钟').last().waitFor({ timeout: 10_000 })
+  await repeatDetail.getByText('已设置：').waitFor({ timeout: 10_000 })
+  await dismissToasts(mainPage)
+  await mainPage.waitForTimeout(250)
+  await mainPage.screenshot({ path: join(artifacts, '14-task-timeline-snooze.png') })
+  await repeatDetail.getByRole('button', { name: '取消', exact: true }).click()
+  await mainPage.getByText('已取消稍后提醒').last().waitFor({ timeout: 10_000 })
+  await dismissToasts(mainPage)
+  await repeatDetail.getByRole('button', { name: '关闭' }).click()
+  await repeatDetail.waitFor({ state: 'hidden' })
+
+  await repeatCard.getByRole('button', { name: '完成' }).click()
+  await mainPage.getByText('完成成功').last().waitFor({ timeout: 15_000 })
+  await dismissToasts(mainPage)
+  await repeatCard.waitFor({ timeout: 10_000 })
+  await repeatCard.click()
+  const nextRepeatDetail = mainPage.getByRole('dialog').filter({ hasText: 'E2E 重复任务' })
+  await nextRepeatDetail.waitFor({ timeout: 10_000 })
+  await nextRepeatDetail.getByText('完成后会自动生成下一次任务').waitFor({ timeout: 10_000 })
+  await nextRepeatDetail.getByText('创建了任务').waitFor({ timeout: 10_000 })
+  await nextRepeatDetail.getByRole('button', { name: '关闭' }).click()
+  await nextRepeatDetail.waitFor({ state: 'hidden' })
+
+  await mainPage.getByRole('button', { name: /已完成/ }).first().click()
+  await mainPage.getByRole('heading', { name: '已完成' }).waitFor({ timeout: 10_000 })
+  const completedRepeatCard = mainPage
+    .locator('div[role="button"]')
+    .filter({ hasText: 'E2E 重复任务' })
+    .first()
+  await completedRepeatCard.waitFor({ timeout: 10_000 })
+  await completedRepeatCard.click()
+  const originalRepeatDetail = mainPage.getByRole('dialog').filter({ hasText: 'E2E 重复任务' })
+  await originalRepeatDetail.waitFor({ timeout: 10_000 })
+  await originalRepeatDetail.getByText(/完成了任务/).first().waitFor({ timeout: 10_000 })
+  await originalRepeatDetail
+    .getByRole('button', { name: /下一次任务：E2E 重复任务/ })
+    .waitFor({ timeout: 10_000 })
+  await mainPage.waitForTimeout(250)
+  await mainPage.screenshot({ path: join(artifacts, '15-repeat-next-task.png') })
+  await originalRepeatDetail.getByRole('button', { name: '关闭' }).click()
+  await originalRepeatDetail.waitFor({ state: 'hidden' })
+  await mainPage.getByRole('button', { name: /未完成/ }).first().click()
+  await mainPage.getByRole('heading', { name: '未完成' }).waitFor({ timeout: 10_000 })
 
   assert.deepEqual(pageErrors, [], `renderer errors: ${pageErrors.join('\n')}`)
   log('E2E smoke test passed')

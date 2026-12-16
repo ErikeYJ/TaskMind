@@ -51,6 +51,10 @@ const api: TaskmindApi = {
     batchSetProject: (ids, projectId) => invoke(IPC.tasksBatchProject, ids, projectId),
     batchDelete: (ids) => invoke(IPC.tasksBatchDelete, ids),
     completedBetween: (startIso, endIso) => invoke(IPC.tasksCompletedBetween, startIso, endIso),
+    activities: (taskId) => invoke(IPC.tasksActivities, taskId),
+    activityBetween: (startIso, endIso) =>
+      invoke(IPC.tasksActivityBetween, startIso, endIso),
+    snooze: (id, option) => invoke(IPC.tasksSnooze, id, option),
     addScreenshot: (taskId, input) => invoke(IPC.tasksAddScreenshot, taskId, input),
     deleteScreenshot: (id) => invoke(IPC.tasksDeleteScreenshot, id)
   },

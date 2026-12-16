@@ -3,6 +3,8 @@ import { z } from 'zod'
 export const taskStatusSchema = z.enum(['todo', 'in_progress', 'suspended', 'done'])
 export const taskViewSchema = z.enum(['today', 'all_open', 'in_progress', 'completed', 'suspended'])
 export const taskActionSchema = z.enum(['start', 'suspend', 'resume', 'complete', 'restore'])
+export const repeatRuleSchema = z.enum(['daily', 'weekly', 'monthly'])
+export const snoozeOptionSchema = z.enum(['10m', '1h', 'tomorrow'])
 export const projectIdFilterSchema = z.string().min(1).max(100).nullable().optional()
 export const projectColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 
@@ -22,6 +24,7 @@ export const createTaskInputSchema = z
     projectId: projectIdFilterSchema,
     dueDate: z.string().max(20).nullable().optional(),
     dueTime: z.string().max(10).nullable().optional(),
+    repeatRule: repeatRuleSchema.nullable().optional(),
     screenshots: z.array(screenshotInputSchema).max(12).optional()
   })
   .strict()
@@ -34,7 +37,8 @@ export const updateTaskInputSchema = z
     notes: z.string().max(10_000).optional(),
     projectId: projectIdFilterSchema,
     dueDate: z.string().max(20).nullable().optional(),
-    dueTime: z.string().max(10).nullable().optional()
+    dueTime: z.string().max(10).nullable().optional(),
+    repeatRule: repeatRuleSchema.nullable().optional()
   })
   .strict()
 
@@ -100,6 +104,13 @@ export const completedBetweenSchema = z
   .object({
     start: z.string().min(1).max(40),
     end: z.string().min(1).max(40)
+  })
+  .strict()
+
+export const snoozeTaskSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    option: snoozeOptionSchema.nullable()
   })
   .strict()
 

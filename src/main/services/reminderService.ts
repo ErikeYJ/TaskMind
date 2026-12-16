@@ -120,6 +120,29 @@ export class ReminderService {
           repository.markNotification(key, now.toISOString())
         }
       }
+
+      const dueSnoozes = repository.listDueSnoozes(now.toISOString())
+      for (const row of dueSnoozes) {
+        if (!row.snooze_until) continue
+        const key = `snooze:${row.id}:${row.snooze_until}`
+        if (!repository.hasNotification(key)) {
+          const bodyParts = ['你之前设置了稍后提醒']
+          if (row.due_date) {
+            bodyParts.push(
+              `截止：${row.due_date}${row.due_time ? ` ${row.due_time}` : ''}`
+            )
+          }
+          if (row.client) bodyParts.push(`客户：${row.client}`)
+          const extra = row.notes || row.content
+          if (extra) bodyParts.push(truncate(extra, 100))
+          this.showNotification(`稍后提醒：${row.title}`, bodyParts.join('\n'), () => {
+            this.mainWindow.show()
+            this.mainWindow.send(IPC.events.navigateTask, row.id)
+          })
+        }
+        repository.markNotification(key, now.toISOString())
+        this.tasks.clearSnooze(row.id)
+      }
     } catch (error) {
       console.error(
         '[TaskMind] reminder tick failed:',

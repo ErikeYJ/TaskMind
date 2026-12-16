@@ -1,5 +1,6 @@
 import type { AppDatabase } from './database'
 import type {
+  RepeatRule,
   ScreenshotMeta,
   Task,
   TaskCounts,
@@ -17,6 +18,9 @@ export interface TaskRow {
   project_id: string | null
   due_date: string | null
   due_time: string | null
+  repeat_rule: RepeatRule | null
+  repeat_next_task_id: string | null
+  snooze_until: string | null
   status: TaskStatus
   status_before_suspend: TaskStatus | null
   status_before_done: TaskStatus | null
@@ -76,6 +80,9 @@ export function mapTaskRow(row: TaskRow, screenshots: ScreenshotMeta[]): Task {
     projectId: row.project_id,
     dueDate: row.due_date,
     dueTime: row.due_time,
+    repeatRule: row.repeat_rule,
+    repeatNextTaskId: row.repeat_next_task_id,
+    snoozeUntil: row.snooze_until,
     status: row.status,
     statusBeforeSuspend: row.status_before_suspend,
     statusBeforeDone: row.status_before_done,
@@ -212,6 +219,16 @@ export class TaskRepository {
     return this.withScreenshots([row])[0] ?? null
   }
 
+  getMany(ids: string[]): Task[] {
+    if (ids.length === 0) return []
+    const unique = Array.from(new Set(ids))
+    const placeholders = unique.map(() => '?').join(',')
+    const rows = this.db
+      .prepare(`SELECT * FROM tasks WHERE id IN (${placeholders})`)
+      .all(...unique) as TaskRow[]
+    return this.withScreenshots(rows)
+  }
+
   getRow(id: string): TaskRow | null {
     return (
       (this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined) ??
@@ -223,11 +240,13 @@ export class TaskRepository {
     this.db
       .prepare(
         `INSERT INTO tasks (
-          id, title, content, client, notes, project_id, due_date, due_time, status,
+          id, title, content, client, notes, project_id, due_date, due_time,
+          repeat_rule, repeat_next_task_id, snooze_until, status,
           status_before_suspend, status_before_done, started_at, suspended_at,
           completed_at, created_at, updated_at
         ) VALUES (
-          @id, @title, @content, @client, @notes, @project_id, @due_date, @due_time, @status,
+          @id, @title, @content, @client, @notes, @project_id, @due_date, @due_time,
+          @repeat_rule, @repeat_next_task_id, @snooze_until, @status,
           @status_before_suspend, @status_before_done, @started_at, @suspended_at,
           @completed_at, @created_at, @updated_at
         )`
@@ -247,6 +266,9 @@ export class TaskRepository {
       'project_id',
       'due_date',
       'due_time',
+      'repeat_rule',
+      'repeat_next_task_id',
+      'snooze_until',
       'status',
       'status_before_suspend',
       'status_before_done',
@@ -337,6 +359,22 @@ export class TaskRepository {
          LIMIT ?`
       )
       .all(limit) as TaskRow[]
+  }
+
+  listDueSnoozes(nowIso: string): TaskRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE status IN ('todo','in_progress')
+           AND snooze_until IS NOT NULL
+           AND snooze_until <= ?
+         ORDER BY snooze_until ASC`
+      )
+      .all(nowIso) as TaskRow[]
+  }
+
+  clearSnooze(id: string): void {
+    this.db.prepare('UPDATE tasks SET snooze_until = NULL WHERE id = ?').run(id)
   }
 
   hasNotification(key: string): boolean {

@@ -6,14 +6,26 @@ import {
   type ScreenshotRow,
   type TaskRow
 } from '../db/taskRepository'
+import {
+  mapTaskActivityRow,
+  TaskActivityRepository,
+  type TaskActivityRow
+} from '../db/taskActivityRepository'
 import { getTodayString, isValidDateString, isValidTimeString } from '../../shared/date'
+import { nextOccurrenceDate } from '../../shared/repeat'
+import { snoozeUntil } from '../../shared/snooze'
 import { nextStatusForAction } from '../../shared/status'
 import type {
   BallTopTask,
   CreateTaskInput,
+  RepeatRule,
   ScreenshotMeta,
+  SnoozeOption,
   Task,
   TaskAction,
+  TaskActivity,
+  TaskActivityEntry,
+  TaskActivityType,
   BatchTaskResult,
   ProjectSuggestion,
   SuggestProjectInput,
@@ -32,10 +44,30 @@ export interface TaskMedia {
 export interface DeletedTaskSnapshot {
   task: TaskRow
   screenshots: ScreenshotRow[]
+  activities: TaskActivityRow[]
 }
 
 function nowIso(): string {
   return new Date().toISOString()
+}
+
+function normalizeRepeatRule(value: RepeatRule | null | undefined): RepeatRule | null {
+  if (value === undefined || value === null) return null
+  if (value === 'daily' || value === 'weekly' || value === 'monthly') return value
+  throw new Error('重复规则不正确')
+}
+
+function dueLabel(date: string | null, time: string | null): string | null {
+  if (!date) return null
+  return time ? `${date} ${time}` : date
+}
+
+const ACTION_ACTIVITY: Record<TaskAction, TaskActivityType> = {
+  start: 'started',
+  suspend: 'suspended',
+  resume: 'resumed',
+  complete: 'completed',
+  restore: 'restored'
 }
 
 function normalizeDue(
@@ -62,6 +94,7 @@ function cleanTitle(title: string): string {
 
 export class TaskService {
   private readonly repository: TaskRepository
+  private readonly activityRepository: TaskActivityRepository
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -69,6 +102,32 @@ export class TaskService {
     private readonly media: TaskMedia
   ) {
     this.repository = new TaskRepository(db)
+    this.activityRepository = new TaskActivityRepository(db)
+  }
+
+  private recordActivity(
+    taskId: string,
+    type: TaskActivityType,
+    fromValue: string | null,
+    toValue: string | null,
+    createdAt: string
+  ): void {
+    this.activityRepository.insert({
+      id: randomUUID(),
+      task_id: taskId,
+      type,
+      from_value: fromValue,
+      to_value: toValue,
+      created_at: createdAt
+    })
+  }
+
+  private projectName(projectId: string | null): string | null {
+    if (!projectId) return null
+    const row = this.db.prepare('SELECT name FROM projects WHERE id = ?').get(projectId) as
+      | { name: string }
+      | undefined
+    return row?.name ?? null
   }
 
   onChanged(listener: () => void): () => void {
@@ -101,6 +160,32 @@ export class TaskService {
       throw new Error('时间范围无效')
     }
     return this.repository.listCompletedBetween(start.toISOString(), end.toISOString())
+  }
+
+  activities(taskId: string): TaskActivity[] {
+    return this.activityRepository.listByTask(taskId)
+  }
+
+  activityBetween(startIso: string, endIso: string): TaskActivityEntry[] {
+    const start = new Date(startIso)
+    const end = new Date(endIso)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
+      throw new Error('时间范围无效')
+    }
+    const rows = this.activityRepository.listRowsBetween(
+      start.toISOString(),
+      end.toISOString()
+    )
+    if (rows.length === 0) return []
+    const tasks = this.repository.getMany(rows.map((row) => row.task_id))
+    const taskById = new Map(tasks.map((task) => [task.id, task]))
+    const entries: TaskActivityEntry[] = []
+    for (const row of rows) {
+      const task = taskById.get(row.task_id)
+      if (!task) continue
+      entries.push({ activity: mapTaskActivityRow(row), task })
+    }
+    return entries
   }
 
   search(query: string): Task[] {
@@ -202,6 +287,9 @@ export class TaskService {
         project_id: this.normalizeProjectId(input.projectId),
         due_date: due.dueDate,
         due_time: due.dueTime,
+        repeat_rule: normalizeRepeatRule(input.repeatRule),
+        repeat_next_task_id: null,
+        snooze_until: null,
         status: 'todo',
         status_before_suspend: null,
         status_before_done: null,
@@ -227,6 +315,7 @@ export class TaskService {
           }
           this.repository.insertScreenshot(row)
         }
+        this.recordActivity(id, 'created', null, 'todo', now)
       })
       insert()
 
@@ -244,12 +333,16 @@ export class TaskService {
     const existing = this.repository.get(id)
     if (!existing) throw new Error('任务不存在')
 
-    const fields: Parameters<TaskRepository['update']>[1] = { updated_at: nowIso() }
+    const now = nowIso()
+    const fields: Parameters<TaskRepository['update']>[1] = { updated_at: now }
 
     if (patch.title !== undefined) fields.title = cleanTitle(patch.title)
     if (patch.content !== undefined) fields.content = patch.content.trim()
     if (patch.client !== undefined) fields.client = patch.client?.trim() || null
     if (patch.notes !== undefined) fields.notes = patch.notes.trim()
+    if (patch.repeatRule !== undefined) {
+      fields.repeat_rule = normalizeRepeatRule(patch.repeatRule)
+    }
     if (patch.projectId !== undefined) {
       fields.project_id = this.normalizeProjectId(patch.projectId)
     }
@@ -263,7 +356,30 @@ export class TaskService {
       fields.due_time = due.dueTime
     }
 
-    this.repository.update(id, fields)
+    const run = this.db.transaction(() => {
+      this.repository.update(id, fields)
+      if (
+        fields.project_id !== undefined &&
+        fields.project_id !== existing.projectId
+      ) {
+        this.recordActivity(
+          id,
+          'project_changed',
+          this.projectName(existing.projectId),
+          this.projectName(fields.project_id),
+          now
+        )
+      }
+      if (fields.due_date !== undefined || fields.due_time !== undefined) {
+        const fromDue = dueLabel(existing.dueDate, existing.dueTime)
+        const toDue = dueLabel(fields.due_date ?? null, fields.due_time ?? null)
+        if (fromDue !== toDue) {
+          this.recordActivity(id, 'due_changed', fromDue, toDue, now)
+        }
+      }
+    })
+    run()
+
     const task = this.repository.get(id)
     if (!task) throw new Error('任务不存在')
     this.emitChanged()
@@ -293,12 +409,14 @@ export class TaskService {
     } else if (action === 'suspend') {
       fields.status_before_suspend = existing.status
       fields.suspended_at = now
+      fields.snooze_until = null
     } else if (action === 'resume') {
       fields.status_before_suspend = null
       fields.suspended_at = null
     } else if (action === 'complete') {
       fields.status_before_done = existing.status
       fields.completed_at = now
+      fields.snooze_until = null
     } else if (action === 'restore') {
       fields.status_before_done = null
       fields.completed_at = null
@@ -310,12 +428,65 @@ export class TaskService {
     return fields
   }
 
+  private buildRepeatedTask(existing: Task, now: string): TaskRow {
+    const rule = existing.repeatRule
+    if (!rule) throw new Error('任务没有重复规则')
+    const nextDueDate = nextOccurrenceDate(existing.dueDate, rule, new Date(now))
+    return {
+      id: randomUUID(),
+      title: existing.title,
+      content: existing.content,
+      client: existing.client,
+      notes: existing.notes,
+      project_id: existing.projectId,
+      due_date: nextDueDate,
+      due_time: existing.dueTime,
+      repeat_rule: rule,
+      repeat_next_task_id: null,
+      snooze_until: null,
+      status: 'todo',
+      status_before_suspend: null,
+      status_before_done: null,
+      started_at: null,
+      suspended_at: null,
+      completed_at: null,
+      created_at: now,
+      updated_at: now
+    }
+  }
+
+  private applyTransition(existing: Task, action: TaskAction, now: string): boolean {
+    const fields = this.transitionFields(existing, action, now)
+    if (!fields) return false
+
+    if (action === 'complete' && existing.repeatRule && !existing.repeatNextTaskId) {
+      const nextRow = this.buildRepeatedTask(existing, now)
+      fields.repeat_next_task_id = nextRow.id
+      this.repository.insert(nextRow)
+      this.recordActivity(nextRow.id, 'created', null, 'todo', now)
+    }
+
+    this.repository.update(existing.id, fields)
+    this.recordActivity(
+      existing.id,
+      ACTION_ACTIVITY[action],
+      existing.status,
+      fields.status ?? existing.status,
+      now
+    )
+    return true
+  }
+
   transition(id: string, action: TaskAction): Task {
     const existing = this.repository.get(id)
     if (!existing) throw new Error('任务不存在')
-    const fields = this.transitionFields(existing, action, nowIso())
-    if (!fields) throw new Error('当前状态不能执行这个操作')
-    this.repository.update(id, fields)
+    const now = nowIso()
+    let applied = false
+    const run = this.db.transaction(() => {
+      applied = this.applyTransition(existing, action, now)
+    })
+    run()
+    if (!applied) throw new Error('当前状态不能执行这个操作')
     const task = this.repository.get(id)
     if (!task) throw new Error('任务不存在')
     this.emitChanged()
@@ -333,12 +504,10 @@ export class TaskService {
           skipped += 1
           continue
         }
-        const fields = this.transitionFields(existing, action, now)
-        if (!fields) {
+        if (!this.applyTransition(existing, action, now)) {
           skipped += 1
           continue
         }
-        this.repository.update(id, fields)
         updated += 1
       }
     })
@@ -349,12 +518,14 @@ export class TaskService {
 
   batchSetProject(ids: string[], projectId: string | null): BatchTaskResult {
     const normalized = this.normalizeProjectId(projectId)
+    const toName = this.projectName(normalized)
     const now = nowIso()
     let updated = 0
     let skipped = 0
     const run = this.db.transaction(() => {
       for (const id of ids) {
-        if (!this.repository.getRow(id)) {
+        const row = this.repository.getRow(id)
+        if (!row) {
           skipped += 1
           continue
         }
@@ -362,12 +533,46 @@ export class TaskService {
           project_id: normalized,
           updated_at: now
         })
+        if (row.project_id !== normalized) {
+          this.recordActivity(
+            id,
+            'project_changed',
+            this.projectName(row.project_id),
+            toName,
+            now
+          )
+        }
         updated += 1
       }
     })
     run()
     if (updated > 0) this.emitChanged()
     return { updated, skipped }
+  }
+
+  setSnooze(id: string, option: SnoozeOption | null): Task {
+    const existing = this.repository.get(id)
+    if (!existing) throw new Error('任务不存在')
+    const now = nowIso()
+    if (option === null) {
+      this.repository.update(id, { snooze_until: null, updated_at: now })
+    } else {
+      if (existing.status !== 'todo' && existing.status !== 'in_progress') {
+        throw new Error('只有未完成的任务可以设置稍后提醒')
+      }
+      const until = snoozeUntil(option).toISOString()
+      this.repository.update(id, { snooze_until: until, updated_at: now })
+      this.recordActivity(id, 'snoozed', existing.snoozeUntil, until, now)
+    }
+    const task = this.repository.get(id)
+    if (!task) throw new Error('任务不存在')
+    this.emitChanged()
+    return task
+  }
+
+  clearSnooze(id: string): void {
+    this.repository.clearSnooze(id)
+    this.emitChanged()
   }
 
   batchDeleteSnapshots(ids: string[]): DeletedTaskSnapshot[] {
@@ -377,8 +582,9 @@ export class TaskService {
         const row = this.repository.getRow(id)
         if (!row) continue
         const screenshots = this.repository.listScreenshotsForTask(id)
+        const activities = this.activityRepository.listRowsByTask(id)
         this.repository.delete(id)
-        snapshots.push({ task: row, screenshots })
+        snapshots.push({ task: row, screenshots, activities })
       }
     })
     run()
@@ -401,9 +607,10 @@ export class TaskService {
     const row = this.repository.getRow(id)
     if (!row) return null
     const screenshots = this.repository.listScreenshotsForTask(id)
+    const activities = this.activityRepository.listRowsByTask(id)
     this.repository.delete(id)
     this.emitChanged()
-    return { task: row, screenshots }
+    return { task: row, screenshots, activities }
   }
 
   restoreDeleted(snapshot: DeletedTaskSnapshot): Task {
@@ -422,6 +629,9 @@ export class TaskService {
       this.repository.insert(row)
       for (const screenshot of snapshot.screenshots) {
         this.repository.insertScreenshot(screenshot)
+      }
+      for (const activity of snapshot.activities ?? []) {
+        this.activityRepository.insert(activity)
       }
     })
     restore()

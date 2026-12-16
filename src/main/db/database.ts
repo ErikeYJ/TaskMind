@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 export type AppDatabase = Database.Database
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const SCHEMA_V1 = `
 PRAGMA journal_mode = WAL;
@@ -99,6 +99,65 @@ function migrate(db: AppDatabase): void {
     db.exec(
       'CREATE INDEX IF NOT EXISTS idx_projects_order ON projects(archived_at, pinned, sort_order);'
     )
+    db.pragma('user_version = 3')
+  }
+
+  if (version < 4) {
+    const taskColumns = db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
+    if (!taskColumns.some((column) => column.name === 'repeat_rule')) {
+      db.exec('ALTER TABLE tasks ADD COLUMN repeat_rule TEXT;')
+    }
+    if (!taskColumns.some((column) => column.name === 'repeat_next_task_id')) {
+      db.exec('ALTER TABLE tasks ADD COLUMN repeat_next_task_id TEXT;')
+    }
+    if (!taskColumns.some((column) => column.name === 'snooze_until')) {
+      db.exec('ALTER TABLE tasks ADD COLUMN snooze_until TEXT;')
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS task_activities (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        from_value TEXT,
+        to_value TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_task_activities_task
+        ON task_activities(task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_task_activities_created
+        ON task_activities(created_at);
+
+      INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at)
+        SELECT lower(hex(randomblob(16))), t.id, 'created', NULL, 'todo', t.created_at
+        FROM tasks t
+        WHERE NOT EXISTS (SELECT 1 FROM task_activities a WHERE a.task_id = t.id);
+
+      INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at)
+        SELECT lower(hex(randomblob(16))), t.id, 'started', 'todo', 'in_progress', t.started_at
+        FROM tasks t
+        WHERE t.started_at IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM task_activities a WHERE a.task_id = t.id AND a.type = 'started'
+          );
+
+      INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at)
+        SELECT lower(hex(randomblob(16))), t.id, 'suspended', NULL, 'suspended', t.suspended_at
+        FROM tasks t
+        WHERE t.suspended_at IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM task_activities a WHERE a.task_id = t.id AND a.type = 'suspended'
+          );
+
+      INSERT INTO task_activities (id, task_id, type, from_value, to_value, created_at)
+        SELECT lower(hex(randomblob(16))), t.id, 'completed', NULL, 'done', t.completed_at
+        FROM tasks t
+        WHERE t.completed_at IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM task_activities a WHERE a.task_id = t.id AND a.type = 'completed'
+          );
+    `)
     db.pragma(`user_version = ${SCHEMA_VERSION}`)
   }
 }

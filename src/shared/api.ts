@@ -16,8 +16,11 @@ import type {
   ProjectSuggestion,
   ScreenshotInput,
   ScreenshotMeta,
+  SnoozeOption,
   Task,
   TaskAction,
+  TaskActivity,
+  TaskActivityEntry,
   TaskCounts,
   TaskView,
   SuggestProjectInput,
@@ -37,6 +40,9 @@ export const IPC = {
   tasksBatchProject: 'tasks:batchProject',
   tasksBatchDelete: 'tasks:batchDelete',
   tasksCompletedBetween: 'tasks:completedBetween',
+  tasksActivities: 'tasks:activities',
+  tasksActivityBetween: 'tasks:activityBetween',
+  tasksSnooze: 'tasks:snooze',
   projectsList: 'projects:list',
   projectsCreate: 'projects:create',
   projectsUpdate: 'projects:update',
@@ -115,6 +121,9 @@ export interface TaskmindApi {
     batchSetProject(ids: string[], projectId: string | null): Promise<BatchTaskResult>
     batchDelete(ids: string[]): Promise<BatchDeleteResult>
     completedBetween(startIso: string, endIso: string): Promise<Task[]>
+    activities(taskId: string): Promise<TaskActivity[]>
+    activityBetween(startIso: string, endIso: string): Promise<TaskActivityEntry[]>
+    snooze(id: string, option: SnoozeOption | null): Promise<Task>
     addScreenshot(taskId: string, input: ScreenshotInput): Promise<ScreenshotMeta>
     deleteScreenshot(id: string): Promise<void>
   }

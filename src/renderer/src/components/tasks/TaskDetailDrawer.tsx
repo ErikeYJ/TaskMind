@@ -1,23 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
-  CalendarDays,
+  Bell,
   Check,
+  History,
   Image as ImageIcon,
   Pause,
   Pencil,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   Trash2,
   UserRound,
   X
 } from 'lucide-react'
+import { describeActivity } from '@shared/activities'
 import { ACTION_LABELS } from '@shared/constants'
-import { formatTimestamp } from '@shared/date'
-import type { ScreenshotMeta, TaskAction, TaskStatus } from '@shared/types'
+import { formatShortDateTime, formatTimestamp } from '@shared/date'
+import { REPEAT_LABELS } from '@shared/repeat'
+import { SNOOZE_LABELS, SNOOZE_OPTIONS } from '@shared/snooze'
+import type {
+  ScreenshotMeta,
+  SnoozeOption,
+  Task,
+  TaskAction,
+  TaskActivity,
+  TaskStatus
+} from '@shared/types'
 import { useTaskStore } from '../../stores/taskStore'
-import { toastError } from '../../stores/toastStore'
+import { toastError, toastSuccess } from '../../stores/toastStore'
 import { filesToDataUrls, getErrorMessage, imagesFromDataTransfer } from '../../lib/utils'
 import {
   addScreenshot,
@@ -101,6 +113,11 @@ export function TaskDetailDrawer(): React.JSX.Element {
   const [confirmScreenshot, setConfirmScreenshot] = useState<ScreenshotMeta | null>(null)
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [activities, setActivities] = useState<TaskActivity[]>([])
+  const [activitiesLoading, setActivitiesLoading] = useState(false)
+  const [nextTask, setNextTask] = useState<Task | null>(null)
+  const [nextTaskLoading, setNextTaskLoading] = useState(false)
+  const [snoozeBusy, setSnoozeBusy] = useState<SnoozeOption | 'clear' | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -109,7 +126,55 @@ export function TaskDetailDrawer(): React.JSX.Element {
       setFormError(null)
     }
     setEditing(false)
+    setActivities([])
+    setNextTask(null)
   }, [task?.id])
+
+  useEffect(() => {
+    if (!open || !task) return
+    let cancelled = false
+    setActivitiesLoading(true)
+    window.taskmind.tasks
+      .activities(task.id)
+      .then((list) => {
+        if (!cancelled) setActivities(list)
+      })
+      .catch(() => {
+        if (!cancelled) setActivities([])
+      })
+      .finally(() => {
+        if (!cancelled) setActivitiesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, task?.id, task?.updatedAt, task?.status])
+
+  useEffect(() => {
+    if (!open || !task) return
+    const nextId = task.repeatNextTaskId
+    if (!nextId) {
+      setNextTask(null)
+      setNextTaskLoading(false)
+      return
+    }
+    let cancelled = false
+    setNextTaskLoading(true)
+    window.taskmind.tasks
+      .get(nextId)
+      .then((next) => {
+        if (!cancelled) setNextTask(next)
+      })
+      .catch(() => {
+        if (!cancelled) setNextTask(null)
+      })
+      .finally(() => {
+        if (!cancelled) setNextTaskLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, task?.id, task?.repeatNextTaskId, task?.updatedAt])
 
   useEffect(() => {
     if (!open) {
@@ -152,7 +217,8 @@ export function TaskDetailDrawer(): React.JSX.Element {
       content: form.content,
       notes: form.notes,
       dueDate: form.dueDate || null,
-      dueTime: form.dueTime || null
+      dueTime: form.dueTime || null,
+      repeatRule: form.repeatRule || null
     })
     setSaving(false)
     if (updated) {
@@ -165,6 +231,19 @@ export function TaskDetailDrawer(): React.JSX.Element {
     setBusyAction(action)
     await runTaskAction(task.id, action)
     setBusyAction(null)
+  }
+
+  const handleSnooze = async (option: SnoozeOption | null): Promise<void> => {
+    setSnoozeBusy(option ?? 'clear')
+    try {
+      await window.taskmind.tasks.snooze(task.id, option)
+      await useTaskStore.getState().refreshAfterChange()
+      toastSuccess(option ? `已设置稍后提醒：${SNOOZE_LABELS[option]}` : '已取消稍后提醒')
+    } catch (err) {
+      toastError(getErrorMessage(err, '设置稍后提醒失败'))
+    } finally {
+      setSnoozeBusy(null)
+    }
   }
 
   const handleFiles = async (files: File[]): Promise<void> => {
@@ -322,6 +401,95 @@ export function TaskDetailDrawer(): React.JSX.Element {
                     <Field label="完成时间">{formatTimestamp(task.completedAt) || '—'}</Field>
                   </div>
 
+                  {task.repeatRule ||
+                  task.status === 'todo' ||
+                  task.status === 'in_progress' ||
+                  task.snoozeUntil ? (
+                    <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {task.repeatRule ? (
+                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            <Repeat className="h-3.5 w-3.5" />
+                            重复
+                          </div>
+                          <div className="mt-2 text-sm font-medium text-[var(--fg)]">
+                            {REPEAT_LABELS[task.repeatRule]}
+                          </div>
+                          <div className="mt-1 text-xs leading-5 text-[var(--muted)]">
+                            {nextTask ? (
+                              <button
+                                type="button"
+                                className="text-left text-[var(--primary)] underline-offset-2 hover:underline"
+                                onClick={() =>
+                                  void useTaskStore.getState().openTaskById(nextTask.id)
+                                }
+                              >
+                                下一次任务：{nextTask.title}
+                                {nextTask.dueDate
+                                  ? `（${nextTask.dueDate}${
+                                      nextTask.dueTime ? ` ${nextTask.dueTime}` : ''
+                                    }）`
+                                  : ''}
+                              </button>
+                            ) : task.repeatNextTaskId ? (
+                              nextTaskLoading ? (
+                                '正在读取下一次任务…'
+                              ) : (
+                                '下一次任务已删除或不存在'
+                              )
+                            ) : (
+                              '完成后会自动生成下一次任务'
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      {task.status === 'todo' ||
+                      task.status === 'in_progress' ||
+                      task.snoozeUntil ? (
+                        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            <Bell className="h-3.5 w-3.5" />
+                            稍后提醒
+                          </div>
+                          {task.snoozeUntil ? (
+                            <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[var(--fg)]">
+                              <span>已设置：{formatShortDateTime(task.snoozeUntil)}</span>
+                              <button
+                                type="button"
+                                className="shrink-0 text-[10px] text-[var(--muted)] underline-offset-2 hover:text-[var(--fg)] hover:underline disabled:opacity-50"
+                                onClick={() => void handleSnooze(null)}
+                                disabled={Boolean(snoozeBusy)}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          ) : null}
+                          {task.status === 'todo' || task.status === 'in_progress' ? (
+                            <>
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {SNOOZE_OPTIONS.map((option) => (
+                                  <Button
+                                    key={option}
+                                    size="xs"
+                                    variant="secondary"
+                                    loading={snoozeBusy === option}
+                                    disabled={Boolean(snoozeBusy)}
+                                    onClick={() => void handleSnooze(option)}
+                                  >
+                                    {SNOOZE_LABELS[option]}
+                                  </Button>
+                                ))}
+                              </div>
+                              <p className="mt-2 text-[10px] leading-4 text-[var(--muted)]">
+                                到时间会重新触发通知；挂起和已完成的任务不会提醒。
+                              </p>
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
                   <section>
                     <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
                       任务内容
@@ -433,19 +601,32 @@ export function TaskDetailDrawer(): React.JSX.Element {
 
                   <section>
                     <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      时间记录
+                      <History className="h-3.5 w-3.5" />
+                      活动时间线
                     </h3>
-                    <div className="space-y-1.5 rounded-xl border border-[var(--border)] p-4 text-xs text-[var(--muted)]">
-                      <div>创建：{formatTimestamp(task.createdAt) || '—'}</div>
-                      {task.startedAt ? <div>开始：{formatTimestamp(task.startedAt)}</div> : null}
-                      {task.suspendedAt ? (
-                        <div>挂起：{formatTimestamp(task.suspendedAt)}</div>
-                      ) : null}
-                      {task.completedAt ? (
-                        <div>完成：{formatTimestamp(task.completedAt)}</div>
-                      ) : null}
-                    </div>
+                    {activitiesLoading && activities.length === 0 ? (
+                      <div className="rounded-xl border border-[var(--border)] p-4 text-xs text-[var(--muted)]">
+                        正在读取活动记录…
+                      </div>
+                    ) : activities.length === 0 ? (
+                      <div className="rounded-xl border border-[var(--border)] p-4 text-xs text-[var(--muted)]">
+                        暂无活动记录
+                      </div>
+                    ) : (
+                      <ol className="space-y-2.5 rounded-xl border border-[var(--border)] p-4">
+                        {activities.map((activity) => (
+                          <li key={activity.id} className="flex gap-2.5 text-xs">
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--primary)]" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[var(--fg)]">{describeActivity(activity)}</div>
+                              <div className="mt-0.5 font-mono text-[10px] text-[var(--muted)]">
+                                {formatTimestamp(activity.createdAt)}
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                   </section>
                 </div>
               )}

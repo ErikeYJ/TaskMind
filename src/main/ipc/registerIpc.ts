@@ -19,6 +19,7 @@ import {
   projectIdSchema,
   screenshotIdSchema,
   searchTasksSchema,
+  snoozeTaskSchema,
   suggestProjectInputSchema,
   settingsPatchSchema,
   taskActionSchema,
@@ -156,6 +157,20 @@ export function registerIpc(context: IpcContext): void {
   handle(IPC.tasksCompletedBetween, (_event, startIso, endIso) => {
     const parsed = completedBetweenSchema.parse({ start: startIso, end: endIso })
     return tasks.completedBetween(parsed.start, parsed.end)
+  })
+
+  handle(IPC.tasksActivities, (_event, id) => {
+    return tasks.activities(taskIdSchema.shape.id.parse(id))
+  })
+
+  handle(IPC.tasksActivityBetween, (_event, startIso, endIso) => {
+    const parsed = completedBetweenSchema.parse({ start: startIso, end: endIso })
+    return tasks.activityBetween(parsed.start, parsed.end)
+  })
+
+  handle(IPC.tasksSnooze, (_event, id, option) => {
+    const parsed = snoozeTaskSchema.parse({ id, option })
+    return tasks.setSnooze(parsed.id, parsed.option)
   })
 
   handle(IPC.tasksAddScreenshot, (_event, taskId, input) => {

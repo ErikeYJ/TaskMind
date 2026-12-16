@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { addDays, getDay, startOfDay } from 'date-fns'
 import { Plus, Sparkles, X } from 'lucide-react'
 import { parseNaturalDate, toDateString } from '@shared/date'
-import type { Task } from '@shared/types'
+import { REPEAT_LABELS, REPEAT_RULES } from '@shared/repeat'
+import type { RepeatRule, Task } from '@shared/types'
 import { useTaskStore } from '../../stores/taskStore'
 import { Button } from '../ui/Button'
 import { cn } from '../../lib/utils'
@@ -15,6 +16,7 @@ export interface TaskFormValue {
   notes: string
   dueDate: string
   dueTime: string
+  repeatRule: RepeatRule | ''
 }
 
 export const EMPTY_TASK_FORM: TaskFormValue = {
@@ -24,7 +26,8 @@ export const EMPTY_TASK_FORM: TaskFormValue = {
   content: '',
   notes: '',
   dueDate: '',
-  dueTime: ''
+  dueTime: '',
+  repeatRule: ''
 }
 
 export function taskToForm(task: Task): TaskFormValue {
@@ -35,7 +38,8 @@ export function taskToForm(task: Task): TaskFormValue {
     content: task.content,
     notes: task.notes,
     dueDate: task.dueDate ?? '',
-    dueTime: task.dueTime ?? ''
+    dueTime: task.dueTime ?? '',
+    repeatRule: task.repeatRule ?? ''
   }
 }
 
@@ -290,6 +294,31 @@ export function TaskFields({
           </Button>
         </div>
         {hint ? <p className="mt-1.5 text-[11px] text-[var(--muted)]">{hint}</p> : null}
+      </div>
+
+      <div>
+        <label className={labelClass()} htmlFor="task-repeat">
+          重复
+        </label>
+        <select
+          id="task-repeat"
+          className={cn(inputClass, 'cursor-pointer')}
+          value={value.repeatRule}
+          onChange={(event) =>
+            onChange({ repeatRule: event.target.value as RepeatRule | '' })
+          }
+          disabled={disabled}
+        >
+          <option value="">不重复</option>
+          {REPEAT_RULES.map((rule) => (
+            <option key={rule} value={rule}>
+              {REPEAT_LABELS[rule]}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1.5 text-[11px] leading-4 text-[var(--muted)]">
+          完成任务时自动生成下一次任务，并按新的截止日期继续提醒。
+        </p>
       </div>
 
       <div>

@@ -6,6 +6,35 @@ export type TaskView = 'today' | 'all_open' | 'in_progress' | 'completed' | 'sus
 
 export type TaskAction = 'start' | 'suspend' | 'resume' | 'complete' | 'restore'
 
+export type RepeatRule = 'daily' | 'weekly' | 'monthly'
+
+export type SnoozeOption = '10m' | '1h' | 'tomorrow'
+
+export type TaskActivityType =
+  | 'created'
+  | 'started'
+  | 'suspended'
+  | 'resumed'
+  | 'completed'
+  | 'restored'
+  | 'project_changed'
+  | 'due_changed'
+  | 'snoozed'
+
+export interface TaskActivity {
+  id: string
+  taskId: string
+  type: TaskActivityType
+  fromValue: string | null
+  toValue: string | null
+  createdAt: string
+}
+
+export interface TaskActivityEntry {
+  activity: TaskActivity
+  task: Task
+}
+
 export interface ScreenshotMeta {
   id: string
   taskId: string
@@ -64,6 +93,9 @@ export interface Task {
   projectId: string | null
   dueDate: string | null
   dueTime: string | null
+  repeatRule: RepeatRule | null
+  repeatNextTaskId: string | null
+  snoozeUntil: string | null
   status: TaskStatus
   statusBeforeSuspend: TaskStatus | null
   statusBeforeDone: TaskStatus | null
@@ -88,6 +120,7 @@ export interface CreateTaskInput {
   projectId?: string | null
   dueDate?: string | null
   dueTime?: string | null
+  repeatRule?: RepeatRule | null
   screenshots?: ScreenshotInput[]
 }
 
@@ -99,6 +132,7 @@ export interface UpdateTaskInput {
   projectId?: string | null
   dueDate?: string | null
   dueTime?: string | null
+  repeatRule?: RepeatRule | null
 }
 
 export interface TaskCounts {

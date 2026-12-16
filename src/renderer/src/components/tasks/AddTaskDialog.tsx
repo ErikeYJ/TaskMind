@@ -121,7 +121,10 @@ export function AddTaskDialog(): React.JSX.Element | null {
       }
 
       const editedSnapshot = { ...userEditedFields.current }
-      setForm((current) => mergeAiIntoForm(current, result.data, editedSnapshot).next)
+      setForm((current) => ({
+        ...current,
+        ...mergeAiIntoForm(current, result.data, editedSnapshot).next
+      }))
       setAiSkippedFields(AI_FORM_FIELDS.filter((field) => Boolean(editedSnapshot[field])))
       setPendingAi(result.data)
       setAiState('done')
@@ -172,7 +175,7 @@ export function AddTaskDialog(): React.JSX.Element | null {
   const applyPendingAi = (): void => {
     if (!pendingAi) return
     const data = pendingAi
-    setForm((current) => applyAiOverride(current, data))
+    setForm((current) => ({ ...current, ...applyAiOverride(current, data) }))
     userEditedFields.current = {}
     setAiSkippedFields([])
     setPendingAi(null)
@@ -365,6 +368,7 @@ export function AddTaskDialog(): React.JSX.Element | null {
       notes: form.notes,
       dueDate: form.dueDate || null,
       dueTime: form.dueTime || null,
+      repeatRule: form.repeatRule || null,
       screenshots: images.map((image) => ({
         dataUrl: image.dataUrl,
         fileName: image.fileName
